@@ -18,6 +18,10 @@ pub fn squawk(head_dir: &Path, added: &[(String, String)], target: Option<&str>)
         command
             .current_dir(head_dir)
             .args(["--reporter", "json", "--stdin-filepath", path]);
+        // `--exclude` replaces the list a project's own config names, so a project that configures Squawk gets its own.
+        if !head_dir.join(".squawk.toml").exists() {
+            command.args(["--exclude", &LEFT_OUT.join(",")]);
+        }
         if let Some(target) = target {
             command.args(["--pg-version", target]);
         }
@@ -61,6 +65,16 @@ fn not_linted(path: &str, why: &str) -> Finding {
     )
     .at(path, 0)
 }
+
+/// Squawk's rules left out unless the project has a `.squawk.toml`: `prefer-robust-stmts` (IF NOT EXISTS, against
+/// rerunning half a migration, which tools that record each one applied do not do), and rules on a change migate's
+/// schema diff reports itself as an error.
+const LEFT_OUT: [&str; 4] = [
+    "prefer-robust-stmts",
+    "ban-drop-column",
+    "renaming-column",
+    "adding-required-field",
+];
 
 /// Squawk's rules on a fact migate measures itself, on the throwaway database: whether a lock or statement timeout
 /// was in force (MG411, which also sees one production sets on the role).

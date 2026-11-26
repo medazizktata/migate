@@ -191,7 +191,8 @@ one long query, it would stall every query after it; set a timeout first and ret
 timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`.
 Where [Squawk](https://squawkhq.com) is installed, migate runs it on the SQL migrations a change adds, with the
 project's `.squawk.toml` and `target_version`, and reports what it finds as MG820 under Squawk's own rule names; its
-timeout rules are left to MG411. A change to anything else (a policy, a domain, an exclusion constraint, a partition and
+timeout rules are left to MG411. A project with no `.squawk.toml` also goes without `prefer-robust-stmts` and the rules
+on changes the schema diff reports itself (`ban-drop-column`, `renaming-column`, `adding-required-field`). A change to anything else (a policy, a domain, an exclusion constraint, a partition and
 the like) is named as not checked (MG801): only the base version's tests judged it. Not even they judge row-level
 security: they connect as the sandbox's superuser, which no policy restricts, unless they switch to another role.
 

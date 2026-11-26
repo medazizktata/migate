@@ -2449,8 +2449,10 @@ fn squawk_findings_on_added_postgres_migrations_are_mg820() {
             && lines[0].starts_with("warning")
             && lines[0]
                 .contains("require-concurrent-index-creation (migrations/0002_change.sql:1)")
-            && lines[0]
-                .contains("args: --reporter json --stdin-filepath migrations/0002_change.sql;")
+            && lines[0].contains(
+                "args: --reporter json --stdin-filepath migrations/0002_change.sql --exclude \
+                     prefer-robust-stmts,ban-drop-column,renaming-column,adding-required-field;"
+            )
             && lines[0].contains("run in: head;")
             && lines[0].contains("sql: create index users_email on users (email);"),
         "{out}"
@@ -2463,6 +2465,14 @@ fn squawk_findings_on_added_postgres_migrations_are_mg820() {
     r.commit("production runs 15");
     let (_, out, err) = sandbox_check(&r, &[("PATH", &path)]);
     assert!(out.contains("--pg-version 15;"), "{out}{err}");
+    // A project that configures Squawk gets its own rules: `--exclude` would replace its list.
+    r.write(".squawk.toml", "excluded_rules = []\n");
+    r.commit("configure squawk");
+    let (_, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    assert!(
+        out.contains("--stdin-filepath migrations/0002_change.sql --pg-version 15;"),
+        "{out}{err}"
+    );
     // Not installed, it is simply not run.
     let (code, out, err) = sandbox_check(&r, &[]);
     assert!(code == 0 && !out.contains("MG820"), "{out}{err}");
