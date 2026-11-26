@@ -63,6 +63,19 @@ impl Server {
         settings: &BTreeMap<String, String>,
         spawn: &mut dyn FnMut(&mut Command) -> std::io::Result<Child>,
     ) -> Result<Server, String> {
+        Self::start_on(dir, target, install_dirs, settings, spawn, &mut free_port)
+    }
+
+    /// [`Server::start`] on the ports `next_port` gives. `spawn` runs again when a port was taken before the server
+    /// bound it, after the server it started has exited.
+    fn start_on(
+        dir: &Path,
+        target: Option<&str>,
+        install_dirs: &[String],
+        settings: &BTreeMap<String, String>,
+        spawn: &mut dyn FnMut(&mut Command) -> std::io::Result<Child>,
+        next_port: &mut dyn FnMut() -> Result<u16, String>,
+    ) -> Result<Server, String> {
         let bin = bindir(target.map(major).transpose()?, install_dirs)?;
         let data = dir.join("pgdata");
         let out = Command::new(bin.join("initdb"))
@@ -87,53 +100,75 @@ impl Server {
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        let port = free_port()?;
         let log_path = dir.join("postgres.log");
-        let log =
-            std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
-        let mut command = Command::new(bin.join("postgres"));
-        command
-            .env_clear()
-            // macOS refuses to start a postmaster with no locale set ("became multithreaded during startup").
-            .env("LC_ALL", "C")
-            .args(["-D", &data.to_string_lossy(), "-p", &port.to_string()])
-            // TCP only: a Unix socket under the run's folder can pass the OS path limit (about 103 bytes on macOS)
-            // when TMPDIR is long, and then the server never starts.
-            .args(["-c", "unix_socket_directories="])
-            // Throwaway data: durability settings only cost time.
-            .args([
-                "-c",
-                "listen_addresses=127.0.0.1",
-                "-c",
-                "fsync=off",
-                "-c",
-                "synchronous_commit=off",
-            ])
-            .args(["-c", "full_page_writes=off"])
-            .args(
-                settings
-                    .iter()
-                    .flat_map(|(k, v)| ["-c".to_string(), format!("{k}={v}")]),
-            )
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(log);
-        let child = spawn(&mut command).map_err(|e| format!("cannot start postgres: {e}"))?;
-        let admin = format!("postgresql://{USER}@127.0.0.1:{port}/postgres");
-        let mut server = Server {
-            url: format!("postgresql://{USER}@127.0.0.1:{port}/{DATABASE}"),
-            bin,
-            child,
+        let mut tries = 0;
+        let (server, admin) = loop {
+            let port = next_port()?;
+            let log = std::fs::File::create(&log_path)
+                .map_err(|e| format!("{}: {e}", log_path.display()))?;
+            let mut command = Command::new(bin.join("postgres"));
+            command
+                .env_clear()
+                // macOS refuses to start a postmaster with no locale set ("became multithreaded during startup").
+                .env("LC_ALL", "C")
+                .args(["-D", &data.to_string_lossy(), "-p", &port.to_string()])
+                // TCP only: a Unix socket under the run's folder can pass the OS path limit (about 103 bytes on macOS)
+                // when TMPDIR is long, and then the server never starts.
+                .args(["-c", "unix_socket_directories="])
+                // Throwaway data: durability settings only cost time.
+                .args([
+                    "-c",
+                    "listen_addresses=127.0.0.1",
+                    "-c",
+                    "fsync=off",
+                    "-c",
+                    "synchronous_commit=off",
+                ])
+                .args(["-c", "full_page_writes=off"])
+                .args(
+                    settings
+                        .iter()
+                        .flat_map(|(k, v)| ["-c".to_string(), format!("{k}={v}")]),
+                )
+                .process_group(0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(log);
+            let child = spawn(&mut command).map_err(|e| format!("cannot start postgres: {e}"))?;
+            let admin = format!("postgresql://{USER}@127.0.0.1:{port}/postgres");
+            let mut server = Server {
+                url: format!("postgresql://{USER}@127.0.0.1:{port}/{DATABASE}"),
+                bin: bin.clone(),
+                child,
+            };
+            match server.wait_ready(&admin, &log_path) {
+                Ok(()) => break (server, admin),
+                // The port is free only until postgres binds it: another process (often an outgoing connection's local
+                // port) can take it first, and the server exits at once. Another port then.
+                Err(_)
+                    if tries < 3
+                        && std::fs::read_to_string(&log_path)
+                            .is_ok_and(|l| l.contains("Address already in use")) =>
+                {
+                    tries += 1
+                }
+                Err(e) => return Err(e),
+            }
         };
+        psql(&server.bin, &admin, &format!("create database {DATABASE}"))?;
+        Ok(server)
+    }
+
+    /// Wait until the server started accepts connections.
+    fn wait_ready(&mut self, admin: &str, log_path: &Path) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            if psql(&server.bin, &admin, "select 1").is_ok() {
-                break;
+            if psql(&self.bin, admin, "select 1").is_ok() {
+                return Ok(());
             }
             // A server that died (a busy port, a bad setting) will not come back: say why now, not in 30 s.
-            if let Ok(Some(status)) = server.child.try_wait() {
-                let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+            if let Ok(Some(status)) = self.child.try_wait() {
+                let log = std::fs::read_to_string(log_path).unwrap_or_default();
                 let tail: Vec<&str> = log.lines().rev().take(5).collect();
                 return Err(format!(
                     "the throwaway postgres exited at start ({status}):\n{}",
@@ -145,8 +180,6 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        psql(&server.bin, &admin, &format!("create database {DATABASE}"))?;
-        Ok(server)
     }
 
     /// The server's process id (also its process group).
@@ -174,6 +207,10 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        // Exited already (at start): its pid may belong to another process by now.
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
         // SIGINT is Postgres's fast shutdown; SIGKILL if it has not gone after ten seconds.
         let pid = self.child.id().to_string();
         let _ = Command::new("kill")
@@ -1213,6 +1250,36 @@ mod tests {
             check_expression("CHECK ((name <> ')'::text))"),
             "name <> ')'::text"
         );
+    }
+
+    #[test]
+    fn a_port_taken_before_the_server_binds_it_is_replaced() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let busy = taken.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("migate-busy-port-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ports = vec![busy];
+        let mut spawned = 0;
+        let server = Server::start_on(
+            &dir,
+            None,
+            &migate_migrators::tools().postgres_bin_dirs,
+            &BTreeMap::new(),
+            &mut |c| {
+                spawned += 1;
+                c.spawn()
+            },
+            &mut || ports.pop().map_or_else(free_port, Ok),
+        );
+        let url = server
+            .as_ref()
+            .map(|s| s.url().to_string())
+            .map_err(Clone::clone);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = url.unwrap();
+        assert!(!url.contains(&format!(":{busy}/")), "{url}");
+        assert_eq!(spawned, 2);
     }
 
     #[test]

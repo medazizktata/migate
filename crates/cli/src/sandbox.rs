@@ -68,6 +68,8 @@ pub fn run(
         .filter(|_| cfg.migrate.is_none());
     let in_dir = |s: &str| s.replace("{dir}", &dir.to_string_lossy());
     // A server is started and recorded under the lock, as `sh` does: an interrupt either stops it or comes first.
+    // One started again (its port was taken) replaces the one that exited, whose pid may be reused.
+    let mut started = None;
     let sandbox = engines::start(
         cfg,
         &dir,
@@ -75,6 +77,8 @@ pub fn run(
         &mut |command| {
             let mut l = live();
             let child = command.spawn()?;
+            l.servers.retain(|s| Some(*s) != started);
+            started = Some(child.id());
             l.servers.push(child.id());
             Ok(child)
         },
