@@ -103,6 +103,7 @@ fn every_kind_is_read_from_a_real_server() {
         &dir.0,
         None,
         &migate_migrators::tools().postgres_bin_dirs,
+        &Default::default(),
         &mut |c| c.spawn(),
     )
     .unwrap();
@@ -275,6 +276,7 @@ fn the_database_port_counts_and_empties_a_real_server() {
         &dir.0,
         None,
         &migate_migrators::tools().postgres_bin_dirs,
+        &Default::default(),
         &mut |c| c.spawn(),
     )
     .unwrap();
@@ -312,6 +314,7 @@ fn a_dropped_server_is_gone() {
         &dir.0,
         None,
         &migate_migrators::tools().postgres_bin_dirs,
+        &Default::default(),
         &mut |c| c.spawn(),
     )
     .unwrap();
@@ -352,6 +355,7 @@ fn objects_outside_the_model_are_listed_not_dropped() {
         &dir.0,
         None,
         &migate_migrators::tools().postgres_bin_dirs,
+        &Default::default(),
         &mut |c| c.spawn(),
     )
     .unwrap();

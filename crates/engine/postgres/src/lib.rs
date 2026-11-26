@@ -54,11 +54,13 @@ impl Server {
     /// `spawn`, so the caller can start and record it in one step that an interrupt's clean-up cannot fall between.
     /// `target` is production's version (`target_version`): its major's installed server is used when there is one.
     /// `install_dirs` are where package managers put the server programs, as patterns such as
-    /// `/opt/homebrew/opt/postgresql@{major}/bin`.
+    /// `/opt/homebrew/opt/postgresql@{major}/bin`. `settings` (name, value) apply to every session, as production's
+    /// settings on a role or a connection do.
     pub fn start(
         dir: &Path,
         target: Option<&str>,
         install_dirs: &[String],
+        settings: &BTreeMap<String, String>,
         spawn: &mut dyn FnMut(&mut Command) -> std::io::Result<Child>,
     ) -> Result<Server, String> {
         let bin = bindir(target.map(major).transpose()?, install_dirs)?;
@@ -108,6 +110,11 @@ impl Server {
                 "synchronous_commit=off",
             ])
             .args(["-c", "full_page_writes=off"])
+            .args(
+                settings
+                    .iter()
+                    .flat_map(|(k, v)| ["-c".to_string(), format!("{k}={v}")]),
+            )
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

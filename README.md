@@ -179,6 +179,7 @@ and 18:
 engine = "postgres"
 env = { DATABASE_URL = "{url}" }   # postgresql://migate@127.0.0.1:<free port>/migate
 test = "pnpm test"
+settings = { lock_timeout = "5s" } # optional: what production's role or connection sets, for every session
 ```
 
 The schema diff covers tables, columns, keys, constraints, indexes, views, triggers, routines, enums and sequences.
@@ -187,6 +188,7 @@ version fails there if it connects as that role. migate also watches the locks t
 waits, with no `lock_timeout` or `statement_timeout` set, for a lock that holds up the app's writes on a table that
 already existed (`ALTER TABLE`, a plain `CREATE INDEX`, a new table referencing it) is a warning (MG411). Queued behind
 one long query, it would stall every query after it; set a timeout first and retry the deploy when it times out. A
+timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`. A
 change to anything else (a policy, a domain, an exclusion constraint, a partition and the like) is named as not checked
 (MG801): only the base version's tests judged it. Not even they judge row-level security: they connect as the sandbox's
 superuser, which no policy restricts, unless they switch to another role.

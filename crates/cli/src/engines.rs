@@ -18,6 +18,9 @@ pub fn start(
     spawn: &mut dyn FnMut(&mut Command) -> std::io::Result<Child>,
 ) -> Result<Box<dyn engine::Sandbox>, String> {
     Ok(match cfg.engine {
+        Engine::Sqlite if !cfg.settings.is_empty() => {
+            return Err("`settings` under [sandbox] apply to a PostgreSQL sandbox only".into());
+        }
         Engine::Sqlite => Box::new(migate_engine_sqlite::Throwaway::new(
             dir.join("sandbox.db"),
             database,
@@ -26,6 +29,7 @@ pub fn start(
             dir,
             cfg.target_version.as_deref(),
             &tools().postgres_bin_dirs,
+            &cfg.settings,
             spawn,
         )?),
     })

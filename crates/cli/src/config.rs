@@ -19,6 +19,7 @@
 //! test = "pnpm test"                           # the base version's tests, run against the migrated database
 //! readback = "pnpm run readback"               # optional: the base version reads every row the head version wrote
 //! target_version = "3.37.2"                     # optional: production's engine version (SQLite 3.37.2, PostgreSQL 15)
+//! settings = { lock_timeout = "5s" }            # optional, PostgreSQL: settings production's role or connection has
 //! keep_output = "migate-output"                 # optional: every command's full output, one file per step
 //! ```
 
@@ -99,6 +100,11 @@ pub struct Sandbox {
     /// The engine version production runs (`3.37.2` for SQLite, `15` for PostgreSQL), when it differs from the
     /// sandbox's: syntax production lacks is an error (MG701), and PostgreSQL runs on that major when installed.
     pub target_version: Option<String>,
+    /// PostgreSQL settings production applies outside the migrations, on the role or the connection that runs them
+    /// (`lock_timeout = "5s"`): the throwaway server runs every session with them, so the checks see what production
+    /// would (a lock timeout set there counts for MG411).
+    #[serde(default)]
+    pub settings: BTreeMap<String, String>,
     /// A folder (relative to the repository root) to keep every command's full output in, one file per step, since
     /// the run's own folder is removed when it ends. For CI, upload it as an artifact.
     pub keep_output: Option<String>,

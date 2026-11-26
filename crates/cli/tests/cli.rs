@@ -2410,6 +2410,19 @@ fn pg_grants_repo(second: &str) -> Repo {
 }
 
 #[test]
+fn sandbox_settings_are_refused_on_sqlite() {
+    let r = sandbox_repo(
+        &format!("{SANDBOX_TOML}settings = {{ lock_timeout = \"5s\" }}\n"),
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert!(
+        code == 3 && err.contains("`settings` under [sandbox] apply to a PostgreSQL sandbox only"),
+        "{code}: {out}{err}"
+    );
+}
+
+#[test]
 fn postgres_a_lock_taken_on_a_live_table_without_a_timeout_is_mg411() {
     let mg411 = |out: &str| {
         out.lines()
@@ -2457,6 +2470,15 @@ fn postgres_a_lock_taken_on_a_live_table_without_a_timeout_is_mg411() {
         &[],
     );
     assert!(code == 0 && mg411(&out).len() == 1, "{out}{err}");
+    // A timeout production sets on the role or connection, given as a sandbox setting, counts too.
+    let r = pg_grants_repo("alter table users add column nickname text;");
+    r.write(
+        "migate.toml",
+        &format!("{PG_TOML}settings = {{ lock_timeout = \"5s\" }}\n"),
+    );
+    r.commit("production's role sets a lock timeout");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert!(code == 0 && mg411(&out).is_empty(), "{out}{err}");
     // A timeout, a lock that lets writes through, and a table the same change creates are fine; so is a lock the
     // migrator took on its own table earlier in the transaction, which is not the statement's.
     for change in [
