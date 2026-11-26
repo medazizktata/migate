@@ -746,6 +746,23 @@ mod tests {
                 .query
                 .contains("supabase_migrations.schema_migrations")
         );
+        // The CLI's own names: any digits, then `_`. It skips the others, with a warning.
+        let odd = m
+            .migrations(&files(&[
+                ("supabase/migrations/7_tiny.sql", ""),
+                ("supabase/migrations/20240502000000-dash.sql", ""),
+                ("supabase/migrations/20240503000000.sql", ""),
+            ]))
+            .unwrap();
+        assert_eq!(odd, vec![Migration::linear("7_tiny", "7")]);
+        // It orders versions as text: with 7 applied last, 60000000000000 comes before it.
+        let late = m
+            .migrations(&files(&[("supabase/migrations/60000000000000_c.sql", "")]))
+            .unwrap();
+        assert_eq!(
+            rules(&check(m.policy(), &late, &ran(&["20240101000000", "7"]))),
+            vec![("MG004", Severity::Error)]
+        );
     }
 
     #[test]
