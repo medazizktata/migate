@@ -11,6 +11,7 @@ pub mod finding;
 pub mod hash;
 pub mod history;
 pub mod ledger;
+pub mod lock;
 pub mod order;
 pub mod privilege;
 pub mod rules;

@@ -888,6 +888,12 @@ impl engine::Database for File {
     ) -> Result<std::collections::BTreeSet<migate_core::privilege::Privilege>, String> {
         Ok(std::collections::BTreeSet::new())
     }
+    fn watch_locks(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn locks_taken(&self) -> Result<Vec<migate_core::lock::Lock>, String> {
+        Ok(Vec::new())
+    }
     fn schema_sql(&self) -> Result<BTreeMap<String, String>, String> {
         schema_sql(&self.0).map_err(|e| e.0)
     }

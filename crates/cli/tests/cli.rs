@@ -2410,6 +2410,69 @@ fn pg_grants_repo(second: &str) -> Repo {
 }
 
 #[test]
+fn postgres_a_lock_taken_on_a_live_table_without_a_timeout_is_mg411() {
+    let mg411 = |out: &str| {
+        out.lines()
+            .filter(|l| l.contains("MG411"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let (code, out, err) = sandbox_check(
+        &pg_grants_repo("alter table users add column nickname text;"),
+        &[],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let lines = mg411(&out);
+    assert!(
+        lines.len() == 1
+            && lines[0].starts_with("warning")
+            && lines[0].contains("public.users")
+            && lines[0].contains("ALTER TABLE waits for a lock on this table with no lock timeout")
+            && lines[0].contains("every query after it"),
+        "{out}"
+    );
+    // A plain index build, and a new table that references a live one, lock the live one against writes.
+    for (change, statement) in [
+        ("create index users_email on users (email);", "CREATE INDEX"),
+        (
+            "create table posts (id int primary key, user_id int references users);",
+            "CREATE TABLE",
+        ),
+    ] {
+        let (_, out, err) = sandbox_check(&pg_grants_repo(change), &[]);
+        let lines = mg411(&out);
+        assert!(
+            lines.len() == 1
+                && lines[0].contains("public.users")
+                && lines[0].contains(&format!("{statement} waits"))
+                && lines[0].contains("every write after it"),
+            "{change}: {out}{err}"
+        );
+    }
+    // A migration running as a role that cannot write migate's record is still watched, not broken.
+    let (code, out, err) = sandbox_check(
+        &pg_grants_repo(
+            "alter table users owner to app;\nset role app;\nalter table users add column nickname text;",
+        ),
+        &[],
+    );
+    assert!(code == 0 && mg411(&out).len() == 1, "{out}{err}");
+    // A timeout, a lock that lets writes through, and a table the same change creates are fine; so is a lock the
+    // migrator took on its own table earlier in the transaction, which is not the statement's.
+    for change in [
+        "begin;\nlock table d1_migrations in exclusive mode;\ncreate table posts (id int primary key);\ncommit;",
+        "set lock_timeout = '5s';\nalter table users add column nickname text;",
+        "set statement_timeout = '5s';\nalter table users add column nickname text;",
+        "create index concurrently users_email on users (email);",
+        "create table posts (id int primary key);\nalter table posts add column body text;",
+    ] {
+        let (code, out, err) = sandbox_check(&pg_grants_repo(change), &[]);
+        assert_eq!(code, 0, "{change}: {out}{err}");
+        assert!(mg411(&out).is_empty(), "{change}: {out}");
+    }
+}
+
+#[test]
 fn postgres_a_revoked_privilege_the_old_version_may_need_is_mg211() {
     // The tests connect as a superuser and pass; the diff of privileges is what sees the revoke.
     let (code, out, err) = sandbox_check(&pg_grants_repo("revoke insert on users from app;"), &[]);

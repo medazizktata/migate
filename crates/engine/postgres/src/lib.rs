@@ -413,6 +413,44 @@ impl engine::Database for Db<'_> {
             .collect())
     }
 
+    fn watch_locks(&self) -> Result<(), String> {
+        psql(&self.0.bin, &self.0.url, &watch_locks_sql()).map(drop)
+    }
+
+    fn locks_taken(&self) -> Result<Vec<migate_core::lock::Lock>, String> {
+        let locks = rows(
+            &self.0.bin,
+            &self.0.url,
+            "select tbl, statement, mode, lock_timeout, statement_timeout from migate_watch.locks order by n",
+        )?;
+        psql(
+            &self.0.bin,
+            &self.0.url,
+            "drop event trigger migate_watch_start; drop event trigger migate_watch_end; \
+             drop schema migate_watch cascade;",
+        )?;
+        Ok(locks
+            .iter()
+            // The modes that conflict with ROW EXCLUSIVE, which every INSERT, UPDATE and DELETE takes.
+            .filter(|r| {
+                [
+                    "ShareLock",
+                    "ShareRowExclusiveLock",
+                    "ExclusiveLock",
+                    "AccessExclusiveLock",
+                ]
+                .contains(&s(r, "mode"))
+            })
+            .map(|r| migate_core::lock::Lock {
+                table: s(r, "tbl").into(),
+                statement: s(r, "statement").into(),
+                blocks_reads: s(r, "mode") == "AccessExclusiveLock",
+                // `0` turns a timeout off; a statement timeout bounds the wait too.
+                timeout: s(r, "lock_timeout") != "0" || s(r, "statement_timeout") != "0",
+            })
+            .collect())
+    }
+
     fn drop_all_but(&self, keep: &str) -> Result<(), String> {
         let kept: BTreeSet<String> = keep
             .split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -591,6 +629,34 @@ const NOT_EXTENSION: &str =
 
 /// A table the project defines: ordinary or partitioned, not one partition of another.
 const TABLE: &str = "c.relkind in ('r', 'p') and not c.relispartition";
+
+/// Event triggers that record, after each DDL statement, the locks it took (held at its end, not at its start) on
+/// the tables there when the watch began, with the timeouts it ran under. The functions run as their owner, the
+/// sandbox's superuser, so a migration connecting as another role can still write the record.
+fn watch_locks_sql() -> String {
+    format!(
+        "create schema migate_watch; \
+         create table migate_watch.tables as select c.oid, n.nspname || '.' || c.relname as name \
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace \
+         where c.relkind in ('r', 'p', 'm', 'v', 'f') and {USER_SCHEMA}; \
+         create table migate_watch.locks (n serial, tbl text, statement text, mode text, lock_timeout text, \
+         statement_timeout text); \
+         create function migate_watch.start() returns event_trigger language plpgsql security definer \
+         set search_path = pg_catalog as $$ begin perform set_config('migate.held', coalesce((select \
+         string_agg(relation::text || ' ' || mode, ',') from pg_locks where pid = pg_backend_pid() \
+         and locktype = 'relation' and granted), ''), false); end $$; \
+         create function migate_watch.finish() returns event_trigger language plpgsql security definer \
+         set search_path = pg_catalog as $$ begin insert into migate_watch.locks \
+         (tbl, statement, mode, lock_timeout, statement_timeout) \
+         select t.name, tg_tag, l.mode, current_setting('lock_timeout'), current_setting('statement_timeout') \
+         from pg_locks l join migate_watch.tables t on t.oid = l.relation \
+         where l.pid = pg_backend_pid() and l.locktype = 'relation' and l.granted \
+         and not (l.relation::text || ' ' || l.mode = any (string_to_array(current_setting('migate.held', true), \
+         ','))); end $$; \
+         create event trigger migate_watch_start on ddl_command_start execute procedure migate_watch.start(); \
+         create event trigger migate_watch_end on ddl_command_end execute procedure migate_watch.finish();"
+    )
+}
 
 /// Every privilege on the project's tables (views, sequences and foreign tables too), columns, routines and schemas,
 /// with each object's defaults filled in (`acldefault`: the owner's rights, PUBLIC's EXECUTE on a routine), for roles

@@ -78,6 +78,12 @@ pub trait Database {
     /// an engine without privileges.
     fn privileges(&self)
     -> Result<std::collections::BTreeSet<crate::privilege::Privilege>, String>;
+    /// Start recording the locks statements take on the tables there now, until [`Database::locks_taken`]. Does
+    /// nothing on an engine where a waiting writer does not hold up the queries after it (SQLite).
+    fn watch_locks(&self) -> Result<(), String>;
+    /// The locks recorded since [`Database::watch_locks`] that block the app's writes, oldest first. Stops recording
+    /// and removes what it left in the database.
+    fn locks_taken(&self) -> Result<Vec<crate::lock::Lock>, String>;
     /// Drop every table and view not named in `keep` (a query, such as the history query). Throwaway databases only.
     fn drop_all_but(&self, keep: &str) -> Result<(), String>;
 }

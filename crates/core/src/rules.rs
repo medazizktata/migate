@@ -222,6 +222,12 @@ pub const RULES: &[Rule] = &[
         axes: "",
     },
     Rule {
+        id: "MG411",
+        name: "lock-without-timeout",
+        description: "A migration statement waited for a lock that blocks the app's writes (reads too, for most ALTER TABLE forms) on a table that already held traffic, with no lock timeout set. Queued behind one long query, it holds up every query after it. Set a lock timeout first (Postgres: SET lock_timeout), in the migration or on the role that runs it, and retry the deploy when it times out.",
+        axes: "L",
+    },
+    Rule {
         id: "MG501",
         name: "drop-view",
         description: "A view was dropped. The running app may still query it.",

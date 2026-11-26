@@ -375,8 +375,10 @@ pub fn run(
     };
     let identities_before = db.table_identities()?;
 
+    db.watch_locks()?;
     eprintln!("migate: migrating it to HEAD");
     let out = kept.save("head-migrate", sh(&migrate, &head_dir, &migrate_env)?)?;
+    let locks = db.locks_taken()?;
     let after = without_host_tables(db.snapshot()?);
     // Read now: migate's own calibration writes to the file later, which would record migate's version instead.
     let newer_writer = db.newer_writer();
@@ -385,6 +387,7 @@ pub fn run(
         None => None,
     };
     let mut findings = too_new;
+    findings.extend(migate_core::lock::unguarded(&locks));
     // A parent rebuilt in place takes its cascading children with it when it is dropped (drizzle-orm#4938).
     let identities_after = db.table_identities()?;
     let rebuilt: BTreeSet<&String> = identities_before
