@@ -94,7 +94,7 @@ what that cannot see:
 | Drizzle | a schema file naming the table has it as a string | raw SQL, a column named in another file than its table |
 | Django | `models.py` has the field (a foreign key's without `_id`) or a `db_column` | `extra()`, raw SQL, models outside `models.py` |
 | Payload | a collection or global has the field (camelCase) | nested groups and arrays (their columns carry a prefix) |
-| Wrangler D1, Supabase, dbmate | the app's source has its name in a file that also names its table | SQL built at run time; a name shared with another table can mislead it |
+| Wrangler D1, Supabase, dbmate | the app's source has its name in a file that also names its table (Supabase's generated types do not count) | SQL built at run time; a field read off a row in a file that does not name the table (`user.name`); a name shared with another table can mislead it |
 
 Lost data needs rows to be seen, so set `seed` when the tests delete their own rows. A rebuilt table whose children
 cascade on delete is an error even without rows (MG104) when the tool renames a copy into place, as Drizzle does

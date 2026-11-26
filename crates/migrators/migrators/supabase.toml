@@ -32,3 +32,6 @@ files = ["**/*.{ts,tsx,js,mjs,cjs,py,rb,go,rs,php,java,kt,cs}"]
 exclude = ["**/__tests__/**", "**/test/**", "**/tests/**", "**/spec/**", "**/*.{test,spec}.*", "**/*_test.*", "**/vendor/**", "**/*.min.js"]
 patterns = ['\b{column}\b']
 table_within = 3
+# `supabase gen types typescript` output, as each of 9 committed ones sampled opens: it lists every column under its
+# table, whatever the code uses.
+generated = ['\A\x{FEFF}?\s*export type Json =[\s\S]*\bRow: \{']

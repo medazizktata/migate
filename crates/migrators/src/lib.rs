@@ -163,6 +163,19 @@ struct ReferencesDef {
     /// Files that are not the code serving traffic (tests, vendored libraries), as globs; they never count.
     #[serde(default)]
     exclude: Vec<String>,
+    /// Regex patterns matched against a whole file: one that matches was generated from the schema, so it names every
+    /// column whether or not the code uses it, and never counts.
+    #[serde(default)]
+    generated: Vec<String>,
+}
+
+/// A migrator's [`ReferencesDef`] with its globs and patterns compiled.
+#[derive(Debug, Clone)]
+struct References {
+    files: Vec<Regex>,
+    exclude: Vec<Regex>,
+    generated: Vec<Regex>,
+    def: ReferencesDef,
 }
 
 fn uses() -> String {
@@ -191,7 +204,7 @@ pub struct Migrator {
     /// The tool rebuilds a table only with foreign keys really off, so a rebuild cannot cascade (MG104 stays quiet).
     pub foreign_keys_off_for_rebuilds: bool,
     pattern: Regex,
-    references: Option<(Vec<Regex>, Vec<Regex>, ReferencesDef)>,
+    references: Option<References>,
     /// The one folder (relative to the project, no trailing `/`) whose files count, when the project names it.
     dir: Option<String>,
     journal: Option<Journal>,
@@ -258,7 +271,22 @@ impl Migrator {
                 .collect()
         };
         let references = match d.references {
-            Some(r) => Some((globs(&r.files)?, globs(&r.exclude)?, r)),
+            Some(r) => {
+                let generated = r
+                    .generated
+                    .iter()
+                    .map(|p| {
+                        Regex::new(p)
+                            .map_err(|e| Error(format!("{}: references generated {p}: {e}", d.id)))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Some(References {
+                    files: globs(&r.files)?,
+                    exclude: globs(&r.exclude)?,
+                    generated,
+                    def: r,
+                })
+            }
             None => None,
         };
         let level = |field: &str, value: &str| match value {
@@ -344,7 +372,13 @@ impl Migrator {
 
     /// What the base version's code (`files`: path and text, relative to the project) says about `table.column`.
     pub fn column_use(&self, files: &[(String, String)], table: &str, column: &str) -> ColumnUse {
-        let Some((globs, excluded, def)) = &self.references else {
+        let Some(References {
+            files: globs,
+            exclude: excluded,
+            generated,
+            def,
+        }) = &self.references
+        else {
             return ColumnUse::Unknown;
         };
         let fill = |p: &str| {
@@ -376,6 +410,7 @@ impl Migrator {
                 || excluded.iter().any(|g| g.is_match(path))
                 || self.pattern.is_match(path)
                 || self.matches(path)
+                || generated.iter().any(|g| g.is_match(text))
             {
                 continue;
             }
@@ -921,6 +956,34 @@ mod tests {
         assert_eq!(
             used("wrangler-d1", &[(q, far.as_str())], "users", "legacy"),
             ColumnUse::NotUsed
+        );
+        // Supabase's generated types list every column under its table, used or not; code naming one still counts.
+        let types = "lib/database.types.ts";
+        let generated = "export type Json =\n  | string\n\nexport type Database = {\n  public: {\n    Tables: {\n      \
+                         profiles: {\n        Row: {\n          created_at: string | null\n          name: string | null\n";
+        assert_eq!(
+            used("supabase", &[(types, generated)], "profiles", "name"),
+            ColumnUse::NotUsed
+        );
+        let page = "app/page.tsx";
+        assert_eq!(
+            used(
+                "supabase",
+                &[
+                    (types, generated),
+                    (page, "supabase.from('profiles').select('name')")
+                ],
+                "profiles",
+                "name"
+            ),
+            at(page, 1)
+        );
+        // A hand-written file that only mentions the same words is code.
+        let own = "lib/profile.ts";
+        let hand = "// export type Json = unknown\nconst row = { Row: { name: profiles.name } }\n";
+        assert_eq!(
+            used("supabase", &[(own, hand)], "profiles", "name"),
+            at(own, 2)
         );
         // A migration's own text never counts, whatever it names.
         assert_eq!(
