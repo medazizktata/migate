@@ -157,6 +157,28 @@ pub fn run(
         checkouts.0.0.join(prefix.trim()),
         checkouts.1.0.join(prefix.trim()),
     );
+    // What the migrator's deploy sets up outside the migrations (Supabase's roles.sql), and production therefore
+    // already has: once, before any migration, from head, whose deploy runs it. A project's own command does its own.
+    let prepare = || -> Result<(), String> {
+        let Some(command) = migrator
+            .migrate
+            .before
+            .as_deref()
+            .filter(|_| cfg.migrate.is_none())
+        else {
+            return Ok(());
+        };
+        let out = kept.save("head-before", sh(&vars(command), &head_dir, &env)?)?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "the {} migrator's set-up before the migrations failed in the head checkout (`{}`):\n{}",
+            migrator.id,
+            vars(command),
+            tail(&out)
+        ))
+    };
 
     // The migrations this change adds: where findings point, and the only place contract markers count (an old marker
     // would otherwise accept future changes).
@@ -264,6 +286,7 @@ pub fn run(
                 ));
             }
         }
+        prepare()?;
         eprintln!("migate: no migrations at {base}; running the first ones on an empty database");
         let out = kept.save("head-migrate", sh(&migrate, &head_dir, &migrate_env)?)?;
         let mut findings = too_new;
@@ -307,6 +330,7 @@ pub fn run(
         }
     }
 
+    prepare()?;
     eprintln!("migate: migrating a throwaway database to {base}");
     let mut out = kept.save("base-migrate", sh(&migrate, &base_dir, &migrate_env)?)?;
     if !out.status.success() {

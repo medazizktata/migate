@@ -112,6 +112,9 @@ pub struct Migrate {
     /// Variables for the migrate command only, such as a run mode the tests must not inherit.
     #[serde(default)]
     pub migrate_env: BTreeMap<String, String>,
+    /// Run once in the head checkout, before the base version's migrations, with the migrator's own command only:
+    /// what the tool's deploy sets up outside the migrations and production therefore already has (roles).
+    pub before: Option<String>,
     /// Where the tool writes the database when it picks the file name itself (a `*` in the file name matches).
     pub database: Option<String>,
 }

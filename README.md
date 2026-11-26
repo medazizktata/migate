@@ -182,6 +182,11 @@ test = "pnpm test"
 settings = { lock_timeout = "5s" } # optional: what production's role or connection sets, for every session
 ```
 
+For Supabase, migate runs `supabase migration up --include-all` against that server, with no Docker. That command
+never runs `supabase/roles.sql`, which `db push --include-roles` runs at deploy, so migate runs head's once with the
+server's own `psql`, before any migration. A project that sets its own `migrate` runs it there; `{psql}` is that
+client's path.
+
 The schema diff covers tables, columns, keys, constraints, indexes, views, triggers, routines, enums and sequences.
 Grants are compared too: a role that loses a privilege on an object still there is an error (MG211), since the base
 version fails there if it connects as that role. migate also watches the locks the migrations take: a statement that

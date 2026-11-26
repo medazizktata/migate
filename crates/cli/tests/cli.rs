@@ -1974,6 +1974,65 @@ fn postgres_migrations_may_name_the_postgres_role() {
     assert_eq!(code, 0, "{out}{err}");
 }
 
+/// A stand-in `supabase` for `migration up --db-url <url>`: applies supabase/migrations by version, each file in a
+/// transaction, and never runs supabase/roles.sql, as CLI 2.121 does.
+const FAKE_SUPABASE: &str = r#"#!/bin/sh
+set -e
+while [ $# -gt 0 ]; do [ "$1" = --db-url ] && url=$2; shift; done
+q() { psql -X -q -v ON_ERROR_STOP=1 -d "$url" "$@"; }
+q -c "create schema if not exists supabase_migrations" -c "create table if not exists supabase_migrations.schema_migrations (version text primary key)"
+for f in supabase/migrations/*.sql; do
+  v=$(basename "$f"); v=${v%%_*}
+  [ -n "$(psql -X -A -t -d "$url" -c "select 1 from supabase_migrations.schema_migrations where version = '$v'")" ] && continue
+  q -1 -f "$f" -c "insert into supabase_migrations.schema_migrations values ('$v')"
+done
+"#;
+
+#[test]
+fn supabase_runs_head_roles_sql_once_before_the_migrations() {
+    // A migration may grant to a role supabase/roles.sql creates: production's deploy (`db push --include-roles`)
+    // made it first. A plain `create role` fails if run twice.
+    for roles in [None, Some("create role reporting nologin;")] {
+        let r = Repo::new();
+        r.write(
+            "migate.toml",
+            "migrator = \"supabase\"\nbase = \"main\"\n[sandbox]\nengine = \"postgres\"\n",
+        );
+        r.write(
+            "supabase/migrations/20240101000000_init.sql",
+            "create table t (id int);",
+        );
+        r.commit("init");
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        match roles {
+            Some(sql) => {
+                r.write("supabase/roles.sql", sql);
+                r.write(
+                    "supabase/migrations/20240601000000_grant.sql",
+                    "grant select on t to reporting;",
+                );
+            }
+            None => r.write(
+                "supabase/migrations/20240601000000_add.sql",
+                "alter table t add column n text;",
+            ),
+        }
+        r.commit("change");
+        let bin = r.dir.join(".fake-bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("supabase"), FAKE_SUPABASE).unwrap();
+        Command::new("chmod")
+            .arg("+x")
+            .arg(bin.join("supabase"))
+            .status()
+            .unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+        assert_eq!(code, 0, "roles.sql {roles:?}: {out}{err}");
+        assert!(!out.contains("MG803"), "{out}");
+    }
+}
+
 #[test]
 fn drizzle_on_postgres_keeps_its_history_in_its_own_schema() {
     // Like drizzle-kit on Postgres: applied migrations are recorded in drizzle.__drizzle_migrations.

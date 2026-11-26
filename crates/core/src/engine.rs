@@ -8,7 +8,8 @@ use crate::schema::Snapshot;
 
 /// One throwaway database for one run. Dropping it removes the database (and stops its server, if it has one).
 pub trait Sandbox {
-    /// Placeholders the project's commands may use, by name: `db` for a database file, `url` for a server.
+    /// Placeholders the project's commands may use, by name: `db` for a database file, `url` for a server (and
+    /// `psql`, the server's own client).
     fn placeholders(&self) -> Vec<(&'static str, String)>;
 
     /// The database the migrate command wrote, or why there is none (it most likely wrote somewhere else). `history`

@@ -274,7 +274,10 @@ pub fn stop_left_server(dir: &Path) {
 
 impl engine::Sandbox for Server {
     fn placeholders(&self) -> Vec<(&'static str, String)> {
-        vec![("url", self.url.clone())]
+        vec![
+            ("url", self.url.clone()),
+            ("psql", self.bin.join("psql").to_string_lossy().into_owned()),
+        ]
     }
 
     fn open(&self, _history: &str) -> Result<Box<dyn engine::Database + '_>, String> {
