@@ -2409,6 +2409,70 @@ fn pg_grants_repo(second: &str) -> Repo {
     r
 }
 
+/// A stand-in Squawk on PATH: it reports one index rule and one timeout rule, and says what it was given.
+fn stub_squawk(r: &Repo) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = r.dir.join("stub-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let squawk = bin.join("squawk");
+    fs::write(
+        &squawk,
+        r#"#!/bin/sh
+sql=$(cat)
+# The head checkout has the migration but not this stand-in, which only the repository folder holds.
+here=elsewhere; [ -f migrations/0002_change.sql ] && [ ! -d stub-bin ] && here=head
+cat <<JSON
+[{"file":"x","line":0,"column":0,"level":"Warning","message":"index blocks writes; args: $*; run in: $here; sql: $sql","note":null,"help":"use concurrently","rule_name":"require-concurrent-index-creation","column_end":1,"line_end":0},
+ {"file":"x","line":0,"column":0,"level":"Warning","message":"no lock_timeout","note":null,"help":null,"rule_name":"require-lock-timeout","column_end":1,"line_end":0}]
+JSON
+exit 1
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&squawk, fs::Permissions::from_mode(0o755)).unwrap();
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+#[test]
+fn squawk_findings_on_added_postgres_migrations_are_mg820() {
+    let r = pg_grants_repo("create index users_email on users (email);");
+    let path = stub_squawk(&r);
+    let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    assert_eq!(code, 0, "{out}{err}");
+    let lines: Vec<&str> = out.lines().filter(|l| l.contains("MG820")).collect();
+    assert!(
+        lines.len() == 1
+            && lines[0].starts_with("warning")
+            && lines[0]
+                .contains("require-concurrent-index-creation (migrations/0002_change.sql:1)")
+            && lines[0]
+                .contains("args: --reporter json --stdin-filepath migrations/0002_change.sql;")
+            && lines[0].contains("run in: head;")
+            && lines[0].contains("sql: create index users_email on users (email);"),
+        "{out}"
+    );
+    // Production's version goes to Squawk, which judges some rules by it.
+    r.write(
+        "migate.toml",
+        &format!("{PG_TOML}target_version = \"15\"\n"),
+    );
+    r.commit("production runs 15");
+    let (_, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    assert!(out.contains("--pg-version 15;"), "{out}{err}");
+    // Not installed, it is simply not run.
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert!(code == 0 && !out.contains("MG820"), "{out}{err}");
+    // A SQLite sandbox does not run it.
+    let r = sandbox_repo(SANDBOX_TOML, "CREATE INDEX users_email ON users (email);");
+    let path = stub_squawk(&r);
+    let (_, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    assert!(!out.contains("MG820"), "{out}{err}");
+}
+
 #[test]
 fn sandbox_settings_are_refused_on_sqlite() {
     let r = sandbox_repo(

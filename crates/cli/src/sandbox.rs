@@ -205,6 +205,14 @@ pub fn run(
             }
         }
     }
+    // Squawk, where installed, on the PostgreSQL migrations this change adds (MG820).
+    if matches!(cfg.engine, Engine::Postgres) {
+        too_new.extend(crate::linters::squawk(
+            &head_dir,
+            &added,
+            cfg.target_version.as_deref(),
+        ));
+    }
     // Rows a SQL migration deletes outright, read from its text: MG105 counts rows, and a table the seed left empty
     // loses none.
     for (path, text) in added.iter().filter(|(p, _)| p.ends_with(".sql")) {

@@ -188,10 +188,12 @@ version fails there if it connects as that role. migate also watches the locks t
 waits, with no `lock_timeout` or `statement_timeout` set, for a lock that holds up the app's writes on a table that
 already existed (`ALTER TABLE`, a plain `CREATE INDEX`, a new table referencing it) is a warning (MG411). Queued behind
 one long query, it would stall every query after it; set a timeout first and retry the deploy when it times out. A
-timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`. A
-change to anything else (a policy, a domain, an exclusion constraint, a partition and the like) is named as not checked
-(MG801): only the base version's tests judged it. Not even they judge row-level security: they connect as the sandbox's
-superuser, which no policy restricts, unless they switch to another role.
+timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`.
+Where [Squawk](https://squawkhq.com) is installed, migate runs it on the SQL migrations a change adds, with the
+project's `.squawk.toml` and `target_version`, and reports what it finds as MG820 under Squawk's own rule names; its
+timeout rules are left to MG411. A change to anything else (a policy, a domain, an exclusion constraint, a partition and
+the like) is named as not checked (MG801): only the base version's tests judged it. Not even they judge row-level
+security: they connect as the sandbox's superuser, which no policy restricts, unless they switch to another role.
 
 Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,
 `"15"` for PostgreSQL): a SQL migration using syntax that version lacks is an error (MG701), PostgreSQL runs on that

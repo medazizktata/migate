@@ -10,6 +10,7 @@ mod config;
 mod engines;
 mod git;
 mod ledger_file;
+mod linters;
 mod output;
 mod project;
 mod sandbox;

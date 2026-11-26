@@ -324,6 +324,12 @@ pub const RULES: &[Rule] = &[
         axes: "B",
     },
     Rule {
+        id: "MG820",
+        name: "imported",
+        description: "A finding from another linter, run where it is installed, under its own rule's name and at its own level. Squawk lints the PostgreSQL migrations a change adds, from the project's root so its .squawk.toml applies, for target_version when set; its timeout rules are left to MG411, which sees the timeout in force. A contract marker names the source rule as the object.",
+        axes: "",
+    },
+    Rule {
         id: "MG901",
         name: "bad-contract-marker",
         description: "A contract marker has no reason, names a rule that cannot be accepted, matches no finding, or matches several objects (name the schema). Markers accept one intended change; a stale or loose one would hide the next.",
