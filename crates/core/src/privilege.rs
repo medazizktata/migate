@@ -13,6 +13,8 @@ pub struct Privilege {
     pub kind: String,
     /// `namespace.table`, `namespace.table.column`, `namespace.routine(arguments)` or `namespace`.
     pub object: String,
+    /// Empty, with an empty `privilege`, on the one row an engine lists per object (columns aside) to say it exists:
+    /// an object only superusers hold rights on has no other row.
     pub grantee: String,
     /// `SELECT`, `INSERT`, `EXECUTE` and the like.
     pub privilege: String,

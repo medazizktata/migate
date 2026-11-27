@@ -2902,6 +2902,16 @@ fn postgres_a_revoked_privilege_the_old_version_may_need_is_mg211() {
             && line.contains("app loses INSERT on this table"),
         "{out}"
     );
+    // The last ordinary role with any right on the table losing them all: superusers keep theirs but are not listed,
+    // so the table still exists although no listed privilege names it.
+    let (code, out, err) = sandbox_check(&pg_grants_repo("revoke all on users from app;"), &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG211")
+            && l.contains("app loses SELECT on this table")),
+        "{out}"
+    );
     let accepted = pg_grants_repo(
         "-- migate: contract privilege-revoked users -- the app connects as owner since v3\n\
          revoke insert on users from app;",

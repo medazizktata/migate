@@ -715,13 +715,14 @@ fn watch_locks_sql() -> String {
 
 /// Every privilege on the project's tables (views, sequences and foreign tables too), columns, routines and schemas,
 /// with each object's defaults filled in (`acldefault`: the owner's rights, PUBLIC's EXECUTE on a routine), for roles
-/// other than superusers, which no privilege restricts (MG211). A role holds what it has through the roles it inherits
+/// other than superusers, which no privilege restricts (MG211), plus one row per object with an empty grantee: an object only
+/// superusers hold rights on still exists. A role holds what it has through the roles it inherits
 /// from (`pg_has_role` with USAGE follows the membership chain and its INHERIT settings, on every version).
 fn privileges_query() -> String {
     let not_ext = NOT_EXTENSION.replace("{oid}", "p.oid");
     let table_not_ext = NOT_EXTENSION.replace("{oid}", "c.oid");
     format!(
-        "select x.kind, x.object, coalesce(r.rolname, 'PUBLIC') as grantee, x.privilege from ( \
+        "with x as ( \
          select 'table' as kind, n.nspname || '.' || c.relname as object, a.grantee, a.privilege_type as privilege \
          from pg_class c join pg_namespace n on n.oid = c.relnamespace, \
          aclexplode(coalesce(c.relacl, acldefault((case c.relkind when 'S' then 's' else 'r' end)::\"char\", c.relowner))) a \
@@ -736,8 +737,10 @@ fn privileges_query() -> String {
          aclexplode(coalesce(p.proacl, acldefault('f'::\"char\", p.proowner))) a where {USER_SCHEMA} and {not_ext} \
          union all select 'schema', n.nspname, a.grantee, a.privilege_type \
          from pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n'::\"char\", n.nspowner))) a where {USER_SCHEMA} \
-         ) x left join pg_roles r on x.grantee <> 0 and pg_has_role(r.oid, x.grantee, 'USAGE') \
-         where x.grantee = 0 or (r.oid is not null and not r.rolsuper)"
+         ) select x.kind, x.object, coalesce(r.rolname, 'PUBLIC') as grantee, x.privilege \
+         from x left join pg_roles r on x.grantee <> 0 and pg_has_role(r.oid, x.grantee, 'USAGE') \
+         where x.grantee = 0 or (r.oid is not null and not r.rolsuper) \
+         union select distinct kind, object, '', '' from x where kind <> 'column'"
     )
 }
 
