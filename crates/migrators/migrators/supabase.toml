@@ -21,14 +21,33 @@ query = "SELECT version FROM supabase_migrations.schema_migrations"
 command = 'supabase migration up --include-all --db-url "{url}?sslmode=disable"'
 env = {}
 # A Supabase database has the platform's schema before any migration: the API roles, auth (auth.users, auth.uid()),
-# storage, the extensions schema and the supabase_realtime publication. The baseline is Supabase's own SQL at the
+# storage, the extensions schema and the supabase_realtime publication. baseline.sql is Supabase's own SQL at the
 # versions CLI 2.121 pins (scripts/supabase-baseline.sh); it is skipped when the project's setup made auth itself.
-baseline = "supabase-baseline.sql"
+# extension/ holds stand-ins for pg_net, supabase_vault and pg_cron, which only Supabase's image has: their own SQL,
+# C functions made no-ops (scripts/supabase-extensions.sh). PostgreSQL 18 loads extensions from another folder; on
+# older servers creating them still fails. Supabase's image installs vault itself, with these grants.
+files = "supabase"
 # `db push --include-roles` runs supabase/roles.sql before the migrations; `migration up` never does (CLI 2.121).
 # Production has those roles before any migration grants to them, so head's roles.sql runs once, after the baseline.
 before = '''
+if [ "$("{psql}" "{url}" -X -A -t -c "show server_version_num")" -ge 180000 ]; then
+  "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -c "alter role current_user set extension_control_path = '\$system:{files}'" || exit 1
+fi
 if [ -z "$("{psql}" "{url}" -X -A -t -c "select 1 from pg_namespace where nspname = 'auth'")" ]; then
-  "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -1 -f "{baseline}" > /dev/null || exit 1
+  "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -1 -f "{files}/baseline.sql" > /dev/null || exit 1
+  "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -1 > /dev/null <<'SQL' || exit 1
+do $$ begin
+  if exists (select from pg_available_extensions where name = 'supabase_vault') then
+    create extension supabase_vault;
+    grant usage on schema vault to postgres with grant option;
+    grant select, delete, truncate, references on vault.secrets, vault.decrypted_secrets to postgres with grant option;
+    grant execute on function vault.create_secret, vault.update_secret, vault._crypto_aead_det_decrypt to postgres with grant option;
+    grant usage on schema vault to service_role;
+    grant select, delete on vault.secrets, vault.decrypted_secrets to service_role;
+    grant execute on function vault.create_secret, vault.update_secret, vault._crypto_aead_det_decrypt to service_role;
+  end if;
+end $$;
+SQL
 fi
 [ ! -f supabase/roles.sql ] || "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -f supabase/roles.sql
 '''

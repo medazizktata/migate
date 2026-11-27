@@ -190,9 +190,12 @@ default grants new tables get. It is Supabase's own SQL at the versions Supabase
 (`scripts/supabase-baseline.sh` regenerates it), and is skipped when the project's own `setup` already made an `auth`
 schema. Then, because `migration up` never runs `supabase/roles.sql` and `db push --include-roles` does at deploy,
 migate runs head's once with the server's own `psql`. A project that sets its own `migrate` runs both itself:
-`{psql}` is that client's path and `{baseline}` the bundled file's. Not included: extensions the server lacks
-(`vector`, `postgis`, `pg_cron`; `pg_net` and `wrappers` ship only with Supabase's image) and the realtime service's
-own tables (`realtime.messages`). The migrations run as the sandbox's superuser `postgres`, where Supabase's
+`{psql}` is that client's path and `{files}` the folder holding the bundled `baseline.sql`. On PostgreSQL 18 and
+later, migate also loads stand-ins for the extensions only Supabase's image has (`pg_net`, `supabase_vault`,
+`pg_cron`), and installs vault as that image does: each extension's own SQL at the version Supabase pins, its C
+functions made into no-ops (`scripts/supabase-extensions.sh` regenerates them), so migrations that create or call them
+run; nothing is sent, encrypted or scheduled. Not included: extensions that are real data types (`vector`, `postgis`:
+install them for the sandbox's PostgreSQL), `wrappers`, and the realtime service's own tables (`realtime.messages`). The migrations run as the sandbox's superuser `postgres`, where Supabase's
 `postgres` is not one, so a migration Supabase refuses for lack of a privilege can pass here.
 
 The schema diff covers tables, columns, keys, constraints, indexes, views, triggers, routines, enums and sequences.

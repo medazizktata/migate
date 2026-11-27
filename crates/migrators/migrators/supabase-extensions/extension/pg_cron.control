@@ -1,0 +1,4 @@
+comment = 'Job scheduler for PostgreSQL (migate stand-in: jobs are neither recorded nor run)'
+default_version = '1.6'
+relocatable = false
+schema = pg_catalog

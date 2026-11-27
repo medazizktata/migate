@@ -20,11 +20,44 @@ const BUNDLED: &[(&str, &str)] = &[
     ("dbmate", include_str!("../migrators/dbmate.toml")),
 ];
 
-/// SQL files a migrator names as `[migrate] baseline`, shipped inside the binary.
-const BASELINES: &[(&str, &str)] = &[(
-    "supabase-baseline.sql",
-    include_str!("../migrators/supabase-baseline.sql"),
-)];
+/// Files a migrator names as `[migrate] files`, shipped inside the binary: (bundle, path in its folder, content).
+const FILES: &[(&str, &str, &str)] = &[
+    (
+        "supabase",
+        "baseline.sql",
+        include_str!("../migrators/supabase-baseline.sql"),
+    ),
+    (
+        "supabase",
+        "extension/pg_net.control",
+        include_str!("../migrators/supabase-extensions/extension/pg_net.control"),
+    ),
+    (
+        "supabase",
+        "extension/pg_net--0.20.4.sql",
+        include_str!("../migrators/supabase-extensions/extension/pg_net--0.20.4.sql"),
+    ),
+    (
+        "supabase",
+        "extension/supabase_vault.control",
+        include_str!("../migrators/supabase-extensions/extension/supabase_vault.control"),
+    ),
+    (
+        "supabase",
+        "extension/supabase_vault--0.3.1.sql",
+        include_str!("../migrators/supabase-extensions/extension/supabase_vault--0.3.1.sql"),
+    ),
+    (
+        "supabase",
+        "extension/pg_cron.control",
+        include_str!("../migrators/supabase-extensions/extension/pg_cron.control"),
+    ),
+    (
+        "supabase",
+        "extension/pg_cron--1.6.sql",
+        include_str!("../migrators/supabase-extensions/extension/pg_cron--1.6.sql"),
+    ),
+];
 
 #[derive(Debug)]
 pub struct Error(String);
@@ -121,9 +154,9 @@ pub struct Migrate {
     /// Run once in the head checkout, before the base version's migrations, with the migrator's own command only:
     /// what the tool's deploy sets up outside the migrations and production therefore already has (roles).
     pub before: Option<String>,
-    /// A bundled SQL file: the platform's own schema, which production has before any migration (Supabase's roles,
-    /// auth and storage). `before` and the project's `setup` run it as `{baseline}`, the path of a copy.
-    pub baseline: Option<String>,
+    /// A bundle of files shipped with migate, such as the platform's own schema that production has before any
+    /// migration (Supabase's roles, auth and storage). `before` and the project's `setup` find them in `{files}`.
+    pub files: Option<String>,
     /// Where the tool writes the database when it picks the file name itself (a `*` in the file name matches).
     pub database: Option<String>,
 }
@@ -321,10 +354,10 @@ impl Migrator {
             OrderName::SingleVersion => OrderModel::SingleVersion,
             OrderName::Graph => OrderModel::Graph,
         };
-        if let Some(name) = &d.migrate.baseline
-            && baseline(name).is_none()
+        if let Some(name) = &d.migrate.files
+            && files(name).next().is_none()
         {
-            return Err(Error(format!("{}: no bundled baseline {name:?}", d.id)));
+            return Err(Error(format!("{}: no bundled files {name:?}", d.id)));
         }
         Ok(Migrator {
             id: d.id,
@@ -590,12 +623,12 @@ pub fn bundled() -> Result<Vec<Migrator>, Error> {
         .collect()
 }
 
-/// A bundled baseline's SQL by file name ([`Migrate::baseline`]).
-pub fn baseline(name: &str) -> Option<&'static str> {
-    BASELINES
+/// A bundle's files ([`Migrate::files`]): each one's path in the bundle's folder, and its content.
+pub fn files(bundle: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    FILES
         .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, sql)| *sql)
+        .filter(move |(b, _, _)| *b == bundle)
+        .map(|(_, path, content)| (*path, *content))
 }
 
 /// A bundled migrator by id.

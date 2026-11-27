@@ -1,0 +1,4 @@
+comment = 'Supabase Vault Extension (migate stand-in: secrets are stored unencrypted)'
+default_version = '0.3.1'
+relocatable = false
+schema = vault

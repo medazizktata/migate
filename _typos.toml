@@ -14,4 +14,5 @@ extend-exclude = [
   "docs/transcript.md",        # a recorded conversation: quoted text stays as it was
   "docs/research/bench/**",    # recorded data and third-party output
   "Cargo.lock",
+  "crates/migrators/migrators/supabase-extensions/**",   # extensions' own SQL, kept as published
 ]

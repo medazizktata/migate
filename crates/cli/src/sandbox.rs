@@ -84,15 +84,15 @@ pub fn run(
         },
     )?;
     let mut placeholders = sandbox.placeholders();
-    if let Some(sql) = migrator
-        .migrate
-        .baseline
-        .as_deref()
-        .and_then(migate_migrators::baseline)
-    {
-        let path = tmp.0.join("baseline.sql");
-        std::fs::write(&path, sql).map_err(|e| format!("{}: {e}", path.display()))?;
-        placeholders.push(("baseline", path.to_string_lossy().into_owned()));
+    if let Some(bundle) = migrator.migrate.files.as_deref() {
+        let folder = tmp.0.join("files");
+        for (rel, content) in migate_migrators::files(bundle) {
+            let path = folder.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap_or(&folder))
+                .and_then(|()| std::fs::write(&path, content))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        placeholders.push(("files", folder.to_string_lossy().into_owned()));
     }
     let vars = |s: &str| {
         let mut s = in_dir(s).replace("{database}", &name);

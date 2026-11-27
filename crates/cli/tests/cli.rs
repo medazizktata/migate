@@ -2069,6 +2069,74 @@ fn supabase_migrations_find_the_platform_schema_a_supabase_database_has() {
     }
 }
 
+#[test]
+fn supabase_migrations_use_the_extensions_only_supabase_has_on_postgres_18() {
+    // pg_net, vault and pg_cron exist only in Supabase's image; the sandbox has stand-ins that PostgreSQL 18 loads.
+    // A trigger calling net.http_post runs at migration time here, through pg_net's own SQL.
+    let migration = "create extension if not exists pg_net with schema extensions;\n\
+                     create extension if not exists pg_cron with schema pg_catalog;\n\
+                     select cron.schedule('nightly', '0 3 * * *', 'select 1');\n\
+                     select vault.create_secret('s3cret', 'api_key');\n\
+                     create function notify_hook() returns trigger language plpgsql as $$ begin \
+                     perform net.http_post(url := 'https://example.invalid/hook', \
+                     body := jsonb_build_object('id', new.id)); return new; end $$;\n\
+                     create table events (id int primary key);\n\
+                     create trigger hook after insert on events for each row execute function notify_hook();\n\
+                     insert into events values (1);";
+    let r = Repo::new();
+    r.write(
+        "migate.toml",
+        "migrator = \"supabase\"\nbase = \"main\"\n[sandbox]\nengine = \"postgres\"\n",
+    );
+    r.write(
+        "supabase/migrations/20240101000000_init.sql",
+        "create table notes (id int);",
+    );
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write("supabase/migrations/20240601000000_hooks.sql", migration);
+    r.commit("hooks");
+    let path = fake_supabase(&r);
+    let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    if sandbox_major() >= 18 {
+        assert_eq!(code, 0, "{out}{err}");
+    } else {
+        assert!(
+            code != 0 && format!("{out}{err}").contains("extension \"pg_net\" is not available"),
+            "{code} {out}{err}"
+        );
+    }
+}
+
+/// The PostgreSQL major the sandbox runs: `MIGATE_PG_BIN`'s, else the newest installed.
+fn sandbox_major() -> u32 {
+    if let Some(bin) = std::env::var_os("MIGATE_PG_BIN") {
+        let v = Command::new(std::path::Path::new(&bin).join("postgres"))
+            .arg("--version")
+            .output()
+            .unwrap();
+        let v = String::from_utf8_lossy(&v.stdout);
+        return v
+            .split_whitespace()
+            .nth(2)
+            .and_then(|v| v.split('.').next()?.parse().ok())
+            .unwrap();
+    }
+    ["/opt/homebrew/opt", "/usr/local/opt", "/usr/lib/postgresql"]
+        .iter()
+        .flat_map(|root| fs::read_dir(root).into_iter().flatten().flatten())
+        .filter(|e| e.path().join("bin/postgres").is_file())
+        .filter_map(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .trim_start_matches("postgresql@")
+                .parse()
+                .ok()
+        })
+        .max()
+        .unwrap()
+}
+
 /// The stand-in `supabase` in the repo's own folder, and the PATH that finds it first.
 fn fake_supabase(r: &Repo) -> String {
     let bin = r.dir.join(".fake-bin");

@@ -1,0 +1,3 @@
+comment = 'Async HTTP (migate stand-in: requests are queued, never sent)'
+default_version = '0.20.4'
+relocatable = false
