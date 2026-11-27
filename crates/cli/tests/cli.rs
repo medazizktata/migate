@@ -1419,6 +1419,65 @@ fn an_interrupted_sandbox_run_stops_its_command_and_removes_everything() {
 }
 
 #[test]
+fn a_run_past_its_time_limit_stops_its_command_and_removes_everything() {
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    let late = r.dir.join("late");
+    r.write(
+        "migate.toml",
+        &SANDBOX_TOML.replace(
+            "test = ",
+            &format!(
+                "timeout = \"2s\"\nsetup = \"sleep 6 && touch {}\"\ntest = ",
+                late.display()
+            ),
+        ),
+    );
+    r.commit("slow setup");
+    let started = std::time::Instant::now();
+    let child = Command::new(env!("CARGO_BIN_EXE_migate"))
+        .current_dir(&r.dir)
+        .arg("check")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(
+        err.contains("passed its time limit of 2s ([sandbox] timeout)"),
+        "{err}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(6),
+        "{err}"
+    );
+    assert_eq!(worktrees(&r), 1);
+    assert_eq!(run_folders(pid), 0);
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert!(!late.exists(), "the setup command outlived the time limit");
+}
+
+#[test]
+fn a_time_limit_that_is_not_a_duration_is_refused() {
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    r.write(
+        "migate.toml",
+        &SANDBOX_TOML.replace("test = ", "timeout = \"ten minutes\"\ntest = "),
+    );
+    r.commit("bad timeout");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(
+        format!("{out}{err}").contains(
+            "[sandbox] timeout: \"ten minutes\" is not a duration such as 90s, 30m or 2h"
+        ),
+        "{out}{err}"
+    );
+}
+
+#[test]
 fn a_run_cleans_up_what_a_killed_run_left_behind() {
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
     // What `kill -9` leaves: a run folder of a process that no longer exists, holding a registered worktree.

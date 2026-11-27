@@ -42,6 +42,21 @@ pub fn run(
     base: &str,
 ) -> Result<(Vec<Finding>, String), String> {
     on_signals();
+    let limit = match &cfg.timeout {
+        Some(t) => crate::config::duration(t).map_err(|e| format!("[sandbox] timeout: {e}"))?,
+        None => Duration::from_secs(3600),
+    };
+    // Dropped when the run returns, which ends the watch.
+    let (_running, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if finished.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            abort(&format!(
+                "migate: the sandbox run passed its time limit of {}s ([sandbox] timeout); it was stopped and removed. \
+                 Nothing was checked",
+                limit.as_secs()
+            ));
+        }
+    });
     let tmp = TempDir::create()?;
     // Which repository this run's worktrees belong to, for a later run's sweep should this one be killed.
     // Absolute: the root is often `.`, which a later run elsewhere would read as its own repository.
@@ -1264,24 +1279,29 @@ fn on_signals() {
         };
         std::thread::spawn(move || {
             if signals.forever().next().is_some() {
-                let mut l = live();
-                for g in &l.groups {
-                    stop_group(*g);
-                }
-                for s in &l.servers {
-                    stop_server(*s);
-                }
-                for (dir, root) in l.worktrees.drain(..) {
-                    remove_worktree(&root, &dir);
-                }
-                for d in l.dirs.drain(..) {
-                    let _ = std::fs::remove_dir_all(d);
-                }
-                eprintln!("migate: interrupted; the sandbox run was removed. Nothing was checked");
-                std::process::exit(3);
+                abort("migate: interrupted; the sandbox run was removed. Nothing was checked");
             }
         });
     });
+}
+
+/// Stop the running command and the server, remove the worktrees and folders, say why, exit 3.
+fn abort(why: &str) -> ! {
+    let mut l = live();
+    for g in &l.groups {
+        stop_group(*g);
+    }
+    for s in &l.servers {
+        stop_server(*s);
+    }
+    for (dir, root) in l.worktrees.drain(..) {
+        remove_worktree(&root, &dir);
+    }
+    for d in l.dirs.drain(..) {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    eprintln!("{why}");
+    std::process::exit(3);
 }
 
 /// SIGINT to a database server: PostgreSQL's fast shutdown, which ends the sessions and exits only once its children

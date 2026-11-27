@@ -21,6 +21,7 @@
 //! target_version = "3.37.2"                     # optional: production's engine version (SQLite 3.37.2, PostgreSQL 15)
 //! settings = { lock_timeout = "5s" }            # optional, PostgreSQL: settings production's role or connection has
 //! keep_output = "migate-output"                 # optional: every command's full output, one file per step
+//! timeout = "60m"                               # optional: the whole run's limit (s, m or h; the default is 60m)
 //! ```
 
 use std::collections::BTreeMap;
@@ -112,6 +113,25 @@ pub struct Sandbox {
     /// such a line, with a reason, is an intended contract step: its findings that point at a known line are accepted,
     /// as a `migate: contract` marker would accept each. The rules no marker can accept stay.
     pub contract_marker: Option<String>,
+    /// The whole run's time limit (`90s`, `30m`, `2h`; 60 minutes when unset): past it, the running command and the
+    /// server are stopped, the run removed, and nothing is checked, as on an interrupt.
+    pub timeout: Option<String>,
+}
+
+/// A duration such as `90s`, `30m` or `2h`.
+pub fn duration(text: &str) -> Result<std::time::Duration, String> {
+    let text = text.trim();
+    let (number, unit) = text.split_at(text.len().saturating_sub(1));
+    let seconds = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        _ => 0,
+    };
+    match number.parse::<u64>() {
+        Ok(n) if n > 0 && seconds > 0 => Ok(std::time::Duration::from_secs(n * seconds)),
+        _ => Err(format!("{text:?} is not a duration such as 90s, 30m or 2h")),
+    }
 }
 
 /// `explicit` is `--config`; without it, `<root>/migate.toml` is read if present.
@@ -124,5 +144,21 @@ pub fn load(root: &Path, explicit: Option<&Path>) -> Result<Config, String> {
         Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == ErrorKind::NotFound && !required => Ok(Config::default()),
         Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::duration;
+    use std::time::Duration;
+
+    #[test]
+    fn durations_in_seconds_minutes_and_hours() {
+        assert_eq!(duration("90s"), Ok(Duration::from_secs(90)));
+        assert_eq!(duration("30m"), Ok(Duration::from_secs(1800)));
+        assert_eq!(duration(" 2h "), Ok(Duration::from_secs(7200)));
+        for bad in ["", "0m", "30", "m", "1.5h", "-1s", "10 m", "5d"] {
+            assert!(duration(bad).is_err(), "{bad:?}");
+        }
     }
 }
