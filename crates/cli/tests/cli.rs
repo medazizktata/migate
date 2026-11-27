@@ -2018,19 +2018,61 @@ fn supabase_runs_head_roles_sql_once_before_the_migrations() {
             ),
         }
         r.commit("change");
-        let bin = r.dir.join(".fake-bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join("supabase"), FAKE_SUPABASE).unwrap();
-        Command::new("chmod")
-            .arg("+x")
-            .arg(bin.join("supabase"))
-            .status()
-            .unwrap();
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let path = fake_supabase(&r);
         let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
         assert_eq!(code, 0, "roles.sql {roles:?}: {out}{err}");
         assert!(!out.contains("MG803"), "{out}");
     }
+}
+
+/// The stand-in `supabase` in the repo's own folder, and the PATH that finds it first.
+fn fake_supabase(r: &Repo) -> String {
+    let bin = r.dir.join(".fake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("supabase"), FAKE_SUPABASE).unwrap();
+    Command::new("chmod")
+        .arg("+x")
+        .arg(bin.join("supabase"))
+        .status()
+        .unwrap();
+    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
+}
+
+#[test]
+fn supabase_drop_of_a_column_its_generated_types_list_says_where_to_look() {
+    let r = Repo::new();
+    r.write(
+        "migate.toml",
+        "migrator = \"supabase\"\nbase = \"main\"\n[sandbox]\nengine = \"postgres\"\n",
+    );
+    r.write(
+        "supabase/migrations/20240101000000_init.sql",
+        "create table profiles (id int, name text, bio text);",
+    );
+    r.write(
+        "lib/database.types.ts",
+        "export type Json = string\nexport type Database = {\n  public: {\n    Tables: {\n      profiles: {\n        \
+         Row: {\n          id: number\n          name: string | null\n        }\n      }\n    }\n  }\n}\n",
+    );
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        "supabase/migrations/20240601000000_drop.sql",
+        "alter table profiles drop column name, drop column bio;",
+    );
+    r.commit("drop");
+    let path = fake_supabase(&r);
+    let (_, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    let line = |col: &str| {
+        out.lines()
+            .find(|l| l.contains("MG201") && l.contains(&format!("profiles.{col}")))
+            .unwrap_or_else(|| panic!("no MG201 for {col}: {out}{err}"))
+            .to_string()
+    };
+    let note = "column dropped; lib/database.types.ts lists it (generated from the schema)";
+    assert!(line("name").contains(note), "{out}");
+    assert!(!line("bio").contains(note), "{out}");
+    assert!(!out.contains("MG212"), "{out}");
 }
 
 #[test]

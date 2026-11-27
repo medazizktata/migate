@@ -35,3 +35,4 @@ table_within = 3
 # `supabase gen types typescript` output, as each of 9 committed ones sampled opens: it lists every column under its
 # table, whatever the code uses.
 generated = ['\A\x{FEFF}?\s*export type Json =[\s\S]*\bRow: \{']
+generated_note = "{file} lists it (generated from the schema), so code reading it off a typed row goes unseen here: regenerate that file (`supabase gen types`) and run the type checker to find such code"

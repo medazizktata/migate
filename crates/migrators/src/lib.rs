@@ -167,6 +167,9 @@ struct ReferencesDef {
     /// column whether or not the code uses it, and never counts.
     #[serde(default)]
     generated: Vec<String>,
+    /// Added to the drop finding of a column only a generated file names (`{file}`): where uses the rule cannot see
+    /// show up instead.
+    generated_note: Option<String>,
 }
 
 /// A migrator's [`ReferencesDef`] with its globs and patterns compiled.
@@ -188,6 +191,8 @@ pub enum ColumnUse {
     /// The migrator's file has no rule for this: nothing can be said.
     Unknown,
     NotUsed,
+    /// Not used, but this generated file (path) lists it: code reading it through the file's types is not seen.
+    OnlyGenerated(String),
     /// Used, at these places (`path`, 1-based line).
     UsedAt(Vec<(String, u32)>),
     /// Used by every model unless told otherwise (Rails without ignored_columns).
@@ -405,13 +410,22 @@ impl Migrator {
         ))
         .expect("an escaped name is a valid pattern");
         let mut hits = Vec::new();
+        let mut listed = None;
         for (path, text) in files {
             if !globs.iter().any(|g| g.is_match(path))
                 || excluded.iter().any(|g| g.is_match(path))
                 || self.pattern.is_match(path)
                 || self.matches(path)
-                || generated.iter().any(|g| g.is_match(text))
             {
+                continue;
+            }
+            if generated.iter().any(|g| g.is_match(text)) {
+                if listed.is_none()
+                    && names_table.is_match(text)
+                    && patterns.iter().any(|p| p.is_match(text))
+                {
+                    listed = Some(path.clone());
+                }
                 continue;
             }
             if def.with_table && !names_table.is_match(text) {
@@ -431,7 +445,8 @@ impl Migrator {
         }
         match (def.mode.as_str(), hits.is_empty()) {
             ("unless", true) => ColumnUse::UsedByDefault,
-            ("unless", false) | (_, true) => ColumnUse::NotUsed,
+            ("unless", false) => ColumnUse::NotUsed,
+            (_, true) => listed.map_or(ColumnUse::NotUsed, ColumnUse::OnlyGenerated),
             _ => ColumnUse::UsedAt(hits),
         }
     }
@@ -441,6 +456,12 @@ impl Migrator {
             path.strip_prefix(dir)
                 .is_some_and(|rest| rest.starts_with('/'))
         })
+    }
+
+    /// The note for a dropped column only `file`, generated from the schema, names ([`ColumnUse::OnlyGenerated`]).
+    pub fn generated_note(&self, file: &str) -> Option<String> {
+        let note = self.references.as_ref()?.def.generated_note.as_deref()?;
+        Some(note.replace("{file}", file))
     }
 
     pub fn checksum(&self) -> MigratorChecksum {
@@ -963,6 +984,14 @@ mod tests {
                          profiles: {\n        Row: {\n          created_at: string | null\n          name: string | null\n";
         assert_eq!(
             used("supabase", &[(types, generated)], "profiles", "name"),
+            ColumnUse::OnlyGenerated(types.into())
+        );
+        assert_eq!(
+            used("supabase", &[(types, generated)], "profiles", "bio"),
+            ColumnUse::NotUsed
+        );
+        assert_eq!(
+            used("supabase", &[(types, generated)], "teams", "name"),
             ColumnUse::NotUsed
         );
         let page = "app/page.tsx";

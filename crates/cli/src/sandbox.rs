@@ -551,6 +551,18 @@ pub fn run(
                     "dropped, but the version at {base} loads every column of {table} and does not ignore this one \
                      (ignored_columns)"
                 ),
+                migate_migrators::ColumnUse::OnlyGenerated(file) => {
+                    let key = format!("{}.{table}.{}", o.namespace, o.name);
+                    if let (Some(note), Some(f)) = (
+                        migrator.generated_note(&file),
+                        findings
+                            .iter_mut()
+                            .find(|f| f.rule == "MG201" && f.object == key),
+                    ) {
+                        f.message = format!("{}; {note}", f.message);
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             findings.push(Finding::new(
