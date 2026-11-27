@@ -172,8 +172,8 @@ test = "pnpm --filter api test:int"
 ```
 
 For PostgreSQL, migate starts a throwaway server from the machine's own Postgres (found on PATH, in the usual install
-folders, or at `MIGATE_PG_BIN`) and stops it when the run ends or is cancelled. Tested with PostgreSQL 15, 16, 17
-and 18:
+folders, or at `MIGATE_PG_BIN`) and stops it when the run ends or is cancelled. Tested with PostgreSQL 15, 16, 17,
+18 and 19:
 
 ```toml
 [sandbox]
@@ -269,7 +269,7 @@ Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--fo
   rustdoc, tests, the core dependency rule, cargo-deny (advisories, licences, sources), shellcheck, actionlint and typos.
   A missing tool fails the run; `MIGATE_ALLOW_MISSING=1` runs what is installed.
 - CI (`.github/workflows/ci.yml`) runs that script, checks the minimum Rust version (1.89) and runs the PostgreSQL
-  tests on 15 to 18; its actions are pinned to commit SHAs. It runs on GitHub's runners, and a run that fails there runs
+  tests on 15 to 19; its actions are pinned to commit SHAs. It runs on GitHub's runners, and a run that fails there runs
   again on a self-hosted runner (`docs/ci-runner.md`).
 - Every rule migate enforces gets a case it must fail and one it must pass, and is shown failing by deliberate sabotage
   before it is trusted.

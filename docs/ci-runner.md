@@ -11,7 +11,7 @@ and GitHub keeps it queued for up to a day.
 
 - **Its own user**, `migate-ci`, without sudo, so its Rust toolchains, tools and caches never touch the other projects'
   runners, and they never touch it. The runner is registered to this repository only and runs as a systemd service.
-- **PostgreSQL 15 to 18**, installed once from the PostgreSQL project's apt repository with
+- **PostgreSQL 15 to 19**, installed once from the PostgreSQL project's apt repository with
   `create_main_cluster = false` in `/etc/postgresql-common/createcluster.conf`: binaries only, so no server starts on a
   port the other projects use. There the PostgreSQL jobs find the binaries and install nothing; on GitHub's runners they
   install them each time.
@@ -36,4 +36,4 @@ On a Linux machine with python3, sqlite3 and git:
    registration token (`gh api -X POST repos/<owner>/migate/actions/runners/registration-token`):
    `./config.sh --unattended --url https://github.com/<owner>/migate --token <token> --labels migate`
 3. `sudo ./svc.sh install migate-ci && sudo ./svc.sh start`
-4. PostgreSQL 15 to 18 as above, binaries only.
+4. PostgreSQL 15 to 19 as above, binaries only.
