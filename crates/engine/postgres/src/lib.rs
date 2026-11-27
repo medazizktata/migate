@@ -331,7 +331,7 @@ impl engine::Database for Db<'_> {
              (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %I.%I', n.nspname, c.relname), \
              false, true, '')))[1]::text::bigint as n \
              from pg_class c join pg_namespace n on n.oid = c.relnamespace \
-             where c.relkind in ('r', 'p') and not c.relispartition and {USER_SCHEMA}"
+             where {TABLE} and {USER_SCHEMA}"
             ),
         )?;
         Ok(rows
@@ -674,8 +674,10 @@ const USER_SCHEMA: &str =
 const NOT_EXTENSION: &str =
     "not exists (select 1 from pg_depend e where e.objid = {oid} and e.deptype = 'e')";
 
-/// A table the project defines: ordinary or partitioned, not one partition of another.
-const TABLE: &str = "c.relkind in ('r', 'p') and not c.relispartition";
+/// A table the project defines: ordinary or partitioned, not one partition of another, not an extension's (whose
+/// columns, keys, indexes and triggers are the extension's too).
+const TABLE: &str = "c.relkind in ('r', 'p') and not c.relispartition \
+    and not exists (select 1 from pg_depend e where e.objid = c.oid and e.deptype = 'e')";
 
 /// Event triggers that record, after each DDL statement, the locks it took (held at its end, not at its start) on
 /// the tables there when the watch began, with the timeouts it ran under. The functions run as their owner, the
@@ -711,15 +713,17 @@ fn watch_locks_sql() -> String {
 /// from (`pg_has_role` with USAGE follows the membership chain and its INHERIT settings, on every version).
 fn privileges_query() -> String {
     let not_ext = NOT_EXTENSION.replace("{oid}", "p.oid");
+    let table_not_ext = NOT_EXTENSION.replace("{oid}", "c.oid");
     format!(
         "select x.kind, x.object, coalesce(r.rolname, 'PUBLIC') as grantee, x.privilege from ( \
          select 'table' as kind, n.nspname || '.' || c.relname as object, a.grantee, a.privilege_type as privilege \
          from pg_class c join pg_namespace n on n.oid = c.relnamespace, \
          aclexplode(coalesce(c.relacl, acldefault((case c.relkind when 'S' then 's' else 'r' end)::\"char\", c.relowner))) a \
-         where c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and {USER_SCHEMA} \
+         where c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and {USER_SCHEMA} and {table_not_ext} \
          union all select 'column', n.nspname || '.' || c.relname || '.' || t.attname, a.grantee, a.privilege_type \
          from pg_attribute t join pg_class c on c.oid = t.attrelid join pg_namespace n on n.oid = c.relnamespace, \
          aclexplode(t.attacl) a where t.attacl is not null and t.attnum > 0 and not t.attisdropped and {USER_SCHEMA} \
+         and {table_not_ext} \
          union all select 'routine', n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) \
          || ')', a.grantee, a.privilege_type \
          from pg_proc p join pg_namespace n on n.oid = p.pronamespace, \
@@ -735,7 +739,8 @@ fn privileges_query() -> String {
 /// between versions, the whole row as JSON is the definition: a before/after comparison on one server needs no more.
 fn unmodelled_query() -> String {
     let not_ext = |oid: &str| NOT_EXTENSION.replace("{oid}", oid);
-    let on_table = "join pg_class c on c.oid = {rel} join pg_namespace n on n.oid = c.relnamespace";
+    let on_table = "join pg_class c on c.oid = {rel} join pg_namespace n on n.oid = c.relnamespace \
+                    and not exists (select 1 from pg_depend e where e.objid = c.oid and e.deptype = 'e')";
     let rel = |r: &str| on_table.replace("{rel}", r);
     let named = "n.nspname || '.' || c.relname";
     let parts = [
@@ -801,7 +806,8 @@ fn unmodelled_query() -> String {
             "select 'row-level security ' || {named}, \
              case when c.relforcerowsecurity then 'enabled, forced' else 'enabled' end \
              from pg_class c join pg_namespace n on n.oid = c.relnamespace \
-             where (c.relrowsecurity or c.relforcerowsecurity) and {USER_SCHEMA}"
+             where (c.relrowsecurity or c.relforcerowsecurity) and {USER_SCHEMA} and {}",
+            not_ext("c.oid")
         ),
         format!(
             "select 'policy ' || {named} || '.' || p.polname, p.polcmd::text || ' ' || p.polpermissive::text || ' ' \

@@ -463,3 +463,46 @@ fn objects_outside_the_model_are_listed_not_dropped() {
         ])
         .output();
 }
+
+#[test]
+fn an_extensions_tables_and_what_hangs_off_them_are_the_extensions() {
+    // pg_cron's cron.job has keys, a trigger, a policy and grants: none of it is the project's. ALTER EXTENSION ADD
+    // makes a table an extension's member as an extension's install script does.
+    let dir = Dir::new();
+    let server = Server::start(
+        &dir.0,
+        None,
+        &migate_migrators::tools().postgres_bin_dirs,
+        &Default::default(),
+        &mut |c| c.spawn(),
+    )
+    .unwrap();
+    psql(
+        &server,
+        "create table jobs (id int primary key, name text unique, owner text check (owner <> ''));
+         create index jobs_owner on jobs (owner) include (name);
+         create function noop() returns trigger language plpgsql as $$ begin return null; end $$;
+         create trigger jobs_changed after insert on jobs execute function noop();
+         alter table jobs enable row level security;
+         create policy own on jobs using (owner = current_user);
+         create role job_reader; grant select on jobs to job_reader; grant select (name) on jobs to job_reader;
+         insert into jobs values (1, 'nightly', 'me');
+         alter extension plpgsql add table jobs;",
+    );
+    let db = server.open("select 1").unwrap();
+    let snapshot = format!("{:?}", server.snapshot().unwrap());
+    assert!(snapshot.contains("noop()"), "{snapshot}");
+    assert!(!snapshot.contains("jobs"), "{snapshot}");
+    let unmodelled = db.unmodelled().unwrap();
+    assert!(
+        !unmodelled.keys().any(|k| k.contains("jobs")),
+        "{unmodelled:#?}"
+    );
+    let privileges = db.privileges().unwrap();
+    assert!(
+        !privileges.iter().any(|p| p.object.contains("jobs")),
+        "{privileges:#?}"
+    );
+    let counts = db.row_counts().unwrap();
+    assert!(!counts.keys().any(|k| k.contains("jobs")), "{counts:#?}");
+}
