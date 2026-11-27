@@ -1728,6 +1728,23 @@ fn pg_repo(second: &str) -> Repo {
     r
 }
 
+#[test]
+fn an_extension_the_sandboxs_postgres_lacks_is_named_as_this_machines_set_up() {
+    let r = pg_repo("create extension migate_absent;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("error   MG803")
+            && out.contains(
+                "The sandbox's PostgreSQL has no migate_absent extension: install migate_absent"
+            ),
+        "{out}"
+    );
+    let r = pg_repo("alter table users add column nickname text;");
+    let (_, out, err) = sandbox_check(&r, &[]);
+    assert!(!format!("{out}{err}").contains("has no"), "{out}{err}");
+}
+
 fn postgres_servers_under(dir: &std::path::Path) -> usize {
     postgres_server_lines(dir).len()
 }

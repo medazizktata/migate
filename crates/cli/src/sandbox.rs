@@ -1030,7 +1030,27 @@ fn tail(out: &Output) -> String {
         .status
         .code()
         .map_or("a signal".into(), |c| c.to_string());
-    format!("(exit {code})\n{}", excerpt(&text))
+    format!(
+        "(exit {code})\n{}{}",
+        excerpt(&text),
+        missing_extension(&text)
+    )
+}
+
+/// PostgreSQL's error for an extension its server lacks: the cure is on this machine, not in the migration. Tools
+/// that print the error as JSON escape its quotes.
+fn missing_extension(text: &str) -> String {
+    let text = text.replace("\\\"", "\"");
+    let Some((_, name)) = text
+        .split_once("\" is not available")
+        .and_then(|(before, _)| before.rsplit_once("extension \""))
+    else {
+        return String::new();
+    };
+    format!(
+        "\nThe sandbox's PostgreSQL has no {name} extension: install {name} for that PostgreSQL, or point \
+         MIGATE_PG_BIN at one that has it, so the migrations can run here"
+    )
 }
 
 /// The lines a reader needs from a failing command: those reporting a failure (up to 10), then the last 5 for the
