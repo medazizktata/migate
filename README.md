@@ -262,8 +262,8 @@ Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--fo
   whatever the PATH says (`scripts/pinned-toolchain.sh`): they put rustup's tools first and refuse a cargo, clippy or
   rustfmt of another build, since a newer clippy passes what CI's fails. `just doctor` shows what your shell resolves.
 - `just` lists the usual commands: `just check`, `just test`, `just lint`, `just fmt`. Run `just hooks` once per clone to
-  enable the hooks in `.githooks`: pre-commit (format, clippy, docs, tests) and commit-msg (the message rule in
-  `CLAUDE.md`). Skip it if your global `core.hooksPath` already calls a repository's `.githooks`.
+  enable the hooks in `.githooks`: pre-commit (format, clippy, unit tests; CI runs the full suite on the push)
+  and commit-msg (the message rule in `CLAUDE.md`). Skip it if your global `core.hooksPath` already calls a repository's `.githooks`.
 - The code follows `docs/architecture-decisions/0001-hexagonal-core.md`: a pure core, ports added only when needed.
 - `bash scripts/check.sh` runs every check, the same way CI does: rustfmt, clippy (lints and type checks, `-D warnings`),
   rustdoc, tests, the core dependency rule, cargo-deny (advisories, licences, sources), shellcheck, actionlint and typos.

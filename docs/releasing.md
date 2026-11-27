@@ -11,15 +11,15 @@ workflow that fails on GitHub's runners, or that GitHub does not start, runs aga
 |---|---|---|---|
 | every push, every pull request | `guard.yml` | nothing sensitive in the history | about 1 |
 | a tag `v*` | `release.yml` | the full suite (`ci.yml`), a Linux binary, the GitHub release | about 13, build included |
-| by hand (Actions tab, or `gh workflow run`) | `ci.yml` | the full suite: all checks, minimum Rust, PostgreSQL 15-18 | about 13 |
+| every push to main, every pull request, or by hand | `ci.yml` | the full suite: all checks, minimum Rust, PostgreSQL 15-19 | about 13 |
 | by hand | `release.yml` | a dry run: the suite and the build, no release | about 13 |
 | the 1st of each month, or by hand | `mutants.yml` | mutation testing of `migate-core`, and of the SQL scanner | about 19, plus about 7 (the scanner, measured locally) |
 | Mondays, or by hand | `runner-cleanup.yml` | old Rust toolchains and runner logs on the self-hosted runner | under 1 |
 | a run of `ci`, `guard` or `mutants` failing | `fallback.yml` | the same workflow again, on the self-hosted runner | none on GitHub |
 
-Every commit already runs the checks locally (`.githooks/pre-commit`), and every push runs the sensitive-content
-check locally (`.githooks/pre-push`), so CI between releases adds Linux and the PostgreSQL versions, not first
-detection.
+Every commit runs the quick checks locally (`.githooks/pre-commit`: formatting, clippy, unit tests), and every push
+runs the sensitive-content check locally (`.githooks/pre-push`). The full suite, with the sandbox tests against real
+databases on every PostgreSQL version, runs in CI on the push.
 
 ## When a release is worth making
 

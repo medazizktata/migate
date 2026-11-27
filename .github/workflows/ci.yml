@@ -1,7 +1,9 @@
 name: ci
-# The full suite costs about 13 runner minutes, so it runs for releases (release.yml), by hand, and on pull requests,
-# not on every push; guard.yml runs on every push. See docs/releasing.md.
+# The full suite: on every push to main and every pull request (the repository is public, so GitHub's runners cost
+# nothing), for releases (release.yml) and by hand. Commits run only the quick pre-commit hook. See docs/releasing.md.
 on:
+  push:
+    branches: [main]
   workflow_call:
     inputs:
       runner:

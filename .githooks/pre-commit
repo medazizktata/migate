@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Fast checks before every commit: formatting, lints and type checks, docs, tests. The full set is scripts/check.sh.
+# Quick checks before every commit: formatting, lints and type checks, unit tests. The full set (docs, the sandbox
+# tests against real databases) is scripts/check.sh, which CI runs on every push to main and every pull request.
 # Enable once per clone: git config core.hooksPath .githooks   (or: just hooks). Skip in an emergency: git commit --no-verify
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 bash scripts/check-sensitive.sh staged
 # shellcheck source=scripts/pinned-toolchain.sh
 source scripts/pinned-toolchain.sh
-echo "pre-commit: fmt, clippy, docs, tests"
+echo "pre-commit: fmt, clippy, unit tests"
 "$cargo" fmt --all --check || { echo "pre-commit: run 'cargo fmt --all' (or 'just fmt')" >&2; exit 1; }
 "$cargo" clippy --workspace --all-targets --locked -q -- -D warnings
-RUSTDOCFLAGS="-D warnings" "$cargo" doc --workspace --no-deps --locked -q
-"$cargo" test --workspace --locked -q
+"$cargo" test --workspace --locked -q --lib --bins
