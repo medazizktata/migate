@@ -182,10 +182,18 @@ test = "pnpm test"
 settings = { lock_timeout = "5s" } # optional: what production's role or connection sets, for every session
 ```
 
-For Supabase, migate runs `supabase migration up --include-all` against that server, with no Docker. That command
-never runs `supabase/roles.sql`, which `db push --include-roles` runs at deploy, so migate runs head's once with the
-server's own `psql`, before any migration. A project that sets its own `migrate` runs it there; `{psql}` is that
-client's path.
+For Supabase, migate runs `supabase migration up --include-all` against that server, with no Docker. First it loads
+what a Supabase database has before any migration: the API roles (`anon`, `authenticated`, `service_role`), the auth
+schema (`auth.users`, `auth.uid()`, `auth.jwt()`), storage (`storage.buckets`, `storage.objects`), `pgcrypto` and
+`uuid-ossp` in the `extensions` schema with `postgres`'s search path, the `supabase_realtime` publication, and the
+default grants new tables get. It is Supabase's own SQL at the versions Supabase CLI 2.121 pins, bundled
+(`scripts/supabase-baseline.sh` regenerates it), and is skipped when the project's own `setup` already made an `auth`
+schema. Then, because `migration up` never runs `supabase/roles.sql` and `db push --include-roles` does at deploy,
+migate runs head's once with the server's own `psql`. A project that sets its own `migrate` runs both itself:
+`{psql}` is that client's path and `{baseline}` the bundled file's. Not included: extensions the server lacks
+(`vector`, `postgis`, `pg_cron`; `pg_net` and `wrappers` ship only with Supabase's image) and the realtime service's
+own tables (`realtime.messages`). The migrations run as the sandbox's superuser `postgres`, where Supabase's
+`postgres` is not one, so a migration Supabase refuses for lack of a privilege can pass here.
 
 The schema diff covers tables, columns, keys, constraints, indexes, views, triggers, routines, enums and sequences.
 Grants are compared too: a role that loses a privilege on an object still there is an error (MG211), since the base

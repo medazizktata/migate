@@ -20,9 +20,18 @@ query = "SELECT version FROM supabase_migrations.schema_migrations"
 # Applies to any PostgreSQL by URL, no Docker; run where the supabase/ folder is (a monorepo sets `migrate` itself).
 command = 'supabase migration up --include-all --db-url "{url}?sslmode=disable"'
 env = {}
+# A Supabase database has the platform's schema before any migration: the API roles, auth (auth.users, auth.uid()),
+# storage, the extensions schema and the supabase_realtime publication. The baseline is Supabase's own SQL at the
+# versions CLI 2.121 pins (scripts/supabase-baseline.sh); it is skipped when the project's setup made auth itself.
+baseline = "supabase-baseline.sql"
 # `db push --include-roles` runs supabase/roles.sql before the migrations; `migration up` never does (CLI 2.121).
-# Production has those roles before any migration grants to them, so head's roles.sql runs once, first.
-before = '[ ! -f supabase/roles.sql ] || "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -f supabase/roles.sql'
+# Production has those roles before any migration grants to them, so head's roles.sql runs once, after the baseline.
+before = '''
+if [ -z "$("{psql}" "{url}" -X -A -t -c "select 1 from pg_namespace where nspname = 'auth'")" ]; then
+  "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -1 -f "{baseline}" > /dev/null || exit 1
+fi
+[ ! -f supabase/roles.sql ] || "{psql}" "{url}" -X -q -v ON_ERROR_STOP=1 -f supabase/roles.sql
+'''
 
 [references]
 # Raw SQL in the app's code: the column's name with its table's name within 3 lines (a query, a query builder call).

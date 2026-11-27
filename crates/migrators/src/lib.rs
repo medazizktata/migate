@@ -20,6 +20,12 @@ const BUNDLED: &[(&str, &str)] = &[
     ("dbmate", include_str!("../migrators/dbmate.toml")),
 ];
 
+/// SQL files a migrator names as `[migrate] baseline`, shipped inside the binary.
+const BASELINES: &[(&str, &str)] = &[(
+    "supabase-baseline.sql",
+    include_str!("../migrators/supabase-baseline.sql"),
+)];
+
 #[derive(Debug)]
 pub struct Error(String);
 
@@ -115,6 +121,9 @@ pub struct Migrate {
     /// Run once in the head checkout, before the base version's migrations, with the migrator's own command only:
     /// what the tool's deploy sets up outside the migrations and production therefore already has (roles).
     pub before: Option<String>,
+    /// A bundled SQL file: the platform's own schema, which production has before any migration (Supabase's roles,
+    /// auth and storage). `before` and the project's `setup` run it as `{baseline}`, the path of a copy.
+    pub baseline: Option<String>,
     /// Where the tool writes the database when it picks the file name itself (a `*` in the file name matches).
     pub database: Option<String>,
 }
@@ -312,6 +321,11 @@ impl Migrator {
             OrderName::SingleVersion => OrderModel::SingleVersion,
             OrderName::Graph => OrderModel::Graph,
         };
+        if let Some(name) = &d.migrate.baseline
+            && baseline(name).is_none()
+        {
+            return Err(Error(format!("{}: no bundled baseline {name:?}", d.id)));
+        }
         Ok(Migrator {
             id: d.id,
             name: d.name,
@@ -574,6 +588,14 @@ pub fn bundled() -> Result<Vec<Migrator>, Error> {
         .iter()
         .map(|(_, text)| Migrator::parse(text))
         .collect()
+}
+
+/// A bundled baseline's SQL by file name ([`Migrate::baseline`]).
+pub fn baseline(name: &str) -> Option<&'static str> {
+    BASELINES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, sql)| *sql)
 }
 
 /// A bundled migrator by id.

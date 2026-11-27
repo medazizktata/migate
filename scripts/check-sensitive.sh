@@ -2,7 +2,8 @@
 # Refuse to commit or push anything that should not leave this machine, even to a private repository:
 #   - an author or committer email other than a GitHub noreply address;
 #   - a secret (gitleaks's rules);
-#   - a real-looking email address in added lines (example.com, *.invalid, *.test and noreply addresses are fine);
+#   - a real-looking email address in added lines (example.com, *.invalid, *.test and noreply addresses are fine,
+#     and the public ones third-party license notices must keep verbatim);
 #   - an environment, key, credential or database file;
 #   - anything matching the private patterns in .git/info/sensitive-patterns, one extended regex per line,
 #     case-insensitive (names that must not be published, kept out of the repository because listing them here
@@ -18,6 +19,8 @@ mode="${1:?usage: check-sensitive.sh staged | range <rev-list args> | all}"
 shift
 noreply='@users\.noreply\.github\.com$|^noreply@github\.com$'
 ok_domains='@(example\.(com|org|net)|[a-z0-9.-]*\.(invalid|test|example|localhost)|users\.noreply\.github\.com)$'
+# Supabase's MIT notice in the bundled supabase-baseline.sql.
+license_notices='^support@supabase\.com$'
 email='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 bad_files='(^|/)(\.env(\..*)?|\.dev\.vars|id_(rsa|ed25519|ecdsa)[^/]*|credentials[^/]*\.json)$|\.(pem|key|p12|pfx|db|sqlite3?)$'
 private="$(git rev-parse --git-path info/sensitive-patterns)"
@@ -58,7 +61,7 @@ while read -r f; do
   [ -n "$f" ] && echo "$f" | grep -q -i -E "$bad_files" && fail "adds $f (environment, key, credential or database file)"
 done <<< "$files"
 
-found="$(echo "$added" | grep -o -E "$email" | grep -v -i -E "$ok_domains" | sort -u || true)"
+found="$(echo "$added" | grep -o -E "$email" | grep -v -i -E "$ok_domains" | grep -v -i -E "$license_notices" | sort -u || true)"
 [ -z "$found" ] || fail "adds real-looking email addresses: $(echo "$found" | tr '\n' ' ')"
 
 if [ -f "$private" ]; then

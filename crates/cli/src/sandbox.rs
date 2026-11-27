@@ -83,7 +83,17 @@ pub fn run(
             Ok(child)
         },
     )?;
-    let placeholders = sandbox.placeholders();
+    let mut placeholders = sandbox.placeholders();
+    if let Some(sql) = migrator
+        .migrate
+        .baseline
+        .as_deref()
+        .and_then(migate_migrators::baseline)
+    {
+        let path = tmp.0.join("baseline.sql");
+        std::fs::write(&path, sql).map_err(|e| format!("{}: {e}", path.display()))?;
+        placeholders.push(("baseline", path.to_string_lossy().into_owned()));
+    }
     let vars = |s: &str| {
         let mut s = in_dir(s).replace("{database}", &name);
         for (key, value) in &placeholders {

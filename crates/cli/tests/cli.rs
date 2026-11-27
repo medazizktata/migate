@@ -2025,6 +2025,50 @@ fn supabase_runs_head_roles_sql_once_before_the_migrations() {
     }
 }
 
+#[test]
+fn supabase_migrations_find_the_platform_schema_a_supabase_database_has() {
+    // What real Supabase migrations lean on, none of it created by the project's own migrations. A project whose
+    // setup makes a stand-in auth schema keeps it: the bundled baseline is skipped then.
+    let migration = "create table profiles (id uuid primary key default uuid_generate_v4(), \
+                     user_id uuid references auth.users (id) on delete cascade);\n\
+                     alter table profiles enable row level security;\n\
+                     create policy own on profiles for select to authenticated using (auth.uid() = user_id);\n\
+                     grant select on profiles to anon, authenticated, service_role;\n\
+                     insert into storage.buckets (id, name) values ('avatars', 'avatars');\n\
+                     alter publication supabase_realtime add table profiles;";
+    // Setup runs in each checkout, so a stand-in is written to run twice.
+    let shim = "create schema if not exists auth; create table if not exists auth.users (id uuid primary key); \
+                create or replace function auth.uid() returns uuid language sql as 'select null::uuid'; \
+                do $$ begin if not exists (select from pg_roles where rolname = 'anon') then \
+                create role anon; create role authenticated; create role service_role; \
+                create publication supabase_realtime; end if; end $$; \
+                create schema if not exists storage; \
+                create table if not exists storage.buckets (id text primary key, name text); \
+                create extension if not exists \"uuid-ossp\";";
+    for setup in [None, Some(shim)] {
+        let r = Repo::new();
+        let mut config =
+            "migrator = \"supabase\"\nbase = \"main\"\n[sandbox]\nengine = \"postgres\"\n"
+                .to_string();
+        if let Some(sql) = setup {
+            r.write("shim.sql", sql);
+            config.push_str("setup = 'psql \"{url}\" -X -q -v ON_ERROR_STOP=1 -f shim.sql'\n");
+        }
+        r.write("migate.toml", &config);
+        r.write(
+            "supabase/migrations/20240101000000_init.sql",
+            "create table notes (id int);",
+        );
+        r.commit("init");
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        r.write("supabase/migrations/20240601000000_profiles.sql", migration);
+        r.commit("profiles");
+        let path = fake_supabase(&r);
+        let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+        assert_eq!(code, 0, "setup {}: {out}{err}", setup.is_some());
+    }
+}
+
 /// The stand-in `supabase` in the repo's own folder, and the PATH that finds it first.
 fn fake_supabase(r: &Repo) -> String {
     let bin = r.dir.join(".fake-bin");
