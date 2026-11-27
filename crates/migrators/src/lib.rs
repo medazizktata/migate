@@ -29,6 +29,11 @@ const FILES: &[(&str, &str, &str)] = &[
     ),
     (
         "supabase",
+        "realtime.sql",
+        include_str!("../migrators/supabase-realtime.sql"),
+    ),
+    (
+        "supabase",
         "extension/pg_net.control",
         include_str!("../migrators/supabase-extensions/extension/pg_net.control"),
     ),

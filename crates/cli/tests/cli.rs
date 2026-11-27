@@ -2146,6 +2146,36 @@ fn supabase_migrations_find_the_platform_schema_a_supabase_database_has() {
 }
 
 #[test]
+fn supabase_migrations_find_the_realtime_schema_the_realtime_service_makes() {
+    // Broadcast authorization and database broadcasts: what real migrations do with realtime's own schema.
+    let migration = "create policy \"members read\" on realtime.messages for select to authenticated \
+                     using (realtime.topic() = 'room:' || auth.uid()::text);\n\
+                     create table notes (id bigint generated always as identity primary key, body text);\n\
+                     create function notes_broadcast() returns trigger language plpgsql security definer as $$ \
+                     begin perform realtime.broadcast_changes('notes', tg_op, tg_op, tg_table_name, \
+                     tg_table_schema, new, old); return null; end $$;\n\
+                     create trigger notes_broadcast after insert on notes for each row \
+                     execute function notes_broadcast();\n\
+                     select realtime.send('{\"a\": 1}'::jsonb, 'ping', 'room:1', false);";
+    let r = Repo::new();
+    r.write(
+        "migate.toml",
+        "migrator = \"supabase\"\nbase = \"main\"\n[sandbox]\nengine = \"postgres\"\n",
+    );
+    r.write(
+        "supabase/migrations/20240101000000_init.sql",
+        "create table rooms (id int);",
+    );
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write("supabase/migrations/20240601000000_realtime.sql", migration);
+    r.commit("realtime");
+    let path = fake_supabase(&r);
+    let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    assert_eq!(code, 0, "{out}{err}");
+}
+
+#[test]
 fn supabase_migrations_use_the_extensions_only_supabase_has_on_postgres_18() {
     // pg_net, vault and pg_cron exist only in Supabase's image; the sandbox has stand-ins that PostgreSQL 18 loads.
     // A trigger calling net.http_post runs at migration time here, through pg_net's own SQL.

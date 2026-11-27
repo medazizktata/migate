@@ -15,4 +15,5 @@ extend-exclude = [
   "docs/research/bench/**",    # recorded data and third-party output
   "Cargo.lock",
   "crates/migrators/migrators/supabase-extensions/**",   # extensions' own SQL, kept as published
+  "crates/migrators/migrators/supabase-realtime.sql",     # realtime's own SQL, as its migrations made it
 ]

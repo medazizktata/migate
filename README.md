@@ -186,17 +186,20 @@ settings = { lock_timeout = "5s" } # optional: what production's role or connect
 For Supabase, migate runs `supabase migration up --include-all` against that server, with no Docker. First it loads
 what a Supabase database has before any migration: the API roles (`anon`, `authenticated`, `service_role`), the auth
 schema (`auth.users`, `auth.uid()`, `auth.jwt()`), storage (`storage.buckets`, `storage.objects`), `pgcrypto` and
-`uuid-ossp` in the `extensions` schema with `postgres`'s search path, the `supabase_realtime` publication, and the
-default grants new tables get. It is Supabase's own SQL at the versions Supabase CLI 2.121 pins, bundled
-(`scripts/supabase-baseline.sh` regenerates it), and is skipped when the project's own `setup` already made an `auth`
-schema. Then, because `migration up` never runs `supabase/roles.sql` and `db push --include-roles` does at deploy,
-migate runs head's once with the server's own `psql`. A project that sets its own `migrate` runs both itself:
-`{psql}` is that client's path and `{files}` the folder holding the bundled `baseline.sql`. On PostgreSQL 18 and
+`uuid-ossp` in the `extensions` schema with `postgres`'s search path, the `supabase_realtime` publication, the
+default grants new tables get, and the realtime service's schema (`realtime.messages`, `realtime.send()`,
+`realtime.topic()`). It is Supabase's own SQL at the versions Supabase CLI 2.121 pins, bundled
+(`scripts/supabase-baseline.sh` and, with Docker, `scripts/supabase-realtime.sh` regenerate it), and is skipped when
+the project's own `setup` already made an `auth` schema. Then, because `migration up` never runs `supabase/roles.sql`
+and `db push --include-roles` does at deploy, migate runs head's once with the server's own `psql`. A project that
+sets its own `migrate` runs these itself: `{psql}` is that client's path and `{files}` the folder holding the bundled
+`baseline.sql` and `realtime.sql`. On PostgreSQL 18 and
 later, migate also loads stand-ins for the extensions only Supabase's image has (`pg_net`, `supabase_vault`,
 `pg_cron`), and installs vault as that image does: each extension's own SQL at the version Supabase pins, its C
 functions made into no-ops (`scripts/supabase-extensions.sh` regenerates them), so migrations that create or call them
 run; nothing is sent, encrypted or scheduled. Not included: extensions that are real data types (`vector`, `postgis`:
-install them for the sandbox's PostgreSQL), `wrappers`, and the realtime service's own tables (`realtime.messages`). The migrations run as the sandbox's superuser `postgres`, where Supabase's
+install them for the sandbox's PostgreSQL), `wrappers`, and the daily partitions of `realtime.messages` (a migration
+that inserts into it directly fails here). The migrations run as the sandbox's superuser `postgres`, where Supabase's
 `postgres` is not one, so a migration Supabase refuses for lack of a privilege can pass here.
 
 The schema diff covers tables, columns, keys, constraints, indexes, views, triggers, routines, enums and sequences.
