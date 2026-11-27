@@ -506,3 +506,56 @@ fn an_extensions_tables_and_what_hangs_off_them_are_the_extensions() {
     let counts = db.row_counts().unwrap();
     assert!(!counts.keys().any(|k| k.contains("jobs")), "{counts:#?}");
 }
+
+#[test]
+fn a_server_slow_to_stop_is_stopped_without_leaving_its_shared_memory() {
+    // A fast shutdown that hangs (its checkpointer stopped) ends in an immediate one, which still frees the server's
+    // segment; SIGKILL would leave it behind, and macOS allows 32 in all.
+    let dir = Dir::new();
+    let server = Server::start(
+        &dir.0,
+        None,
+        &migate_migrators::tools().postgres_bin_dirs,
+        &Default::default(),
+        &mut |c| c.spawn(),
+    )
+    .unwrap();
+    let pid_file = std::fs::read_to_string(dir.0.join("pgdata/postmaster.pid")).unwrap();
+    let segment = pid_file
+        .lines()
+        .nth(6)
+        .and_then(|l| l.split_whitespace().nth(1))
+        .unwrap()
+        .to_string();
+    let ps = Command::new("ps")
+        .args(["-Ao", "pid=,ppid=,command="])
+        .output()
+        .unwrap();
+    let postmaster = server.pid().to_string();
+    let checkpointer = String::from_utf8_lossy(&ps.stdout)
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .find(|f| f.get(1) == Some(&postmaster.as_str()) && f.contains(&"checkpointer"))
+        .map(|f| f[0].to_string())
+        .expect("the server's checkpointer");
+    assert!(
+        Command::new("kill")
+            .args(["-STOP", &checkpointer])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let started = std::time::Instant::now();
+    drop(server);
+    assert!(
+        started.elapsed() >= std::time::Duration::from_secs(10),
+        "the fast shutdown did not hang"
+    );
+    let ipcs = Command::new("ipcs").arg("-m").output().unwrap();
+    assert!(
+        !String::from_utf8_lossy(&ipcs.stdout)
+            .split_whitespace()
+            .any(|w| w == segment),
+        "segment {segment} left behind"
+    );
+}

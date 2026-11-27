@@ -211,18 +211,21 @@ impl Drop for Server {
         if matches!(self.child.try_wait(), Ok(Some(_))) {
             return;
         }
-        // SIGINT is Postgres's fast shutdown; SIGKILL if it has not gone after ten seconds.
+        // SIGINT is Postgres's fast shutdown, SIGQUIT its immediate one, which still frees the server's shared memory
+        // segment; SIGKILL does not, and a few dozen such segments stop every PostgreSQL on macOS from starting.
         let pid = self.child.id().to_string();
-        let _ = Command::new("kill")
-            .stderr(Stdio::null())
-            .args(["-INT", &pid])
-            .status();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
+        for (signal, seconds) in [("-INT", 10), ("-QUIT", 10)] {
+            let _ = Command::new("kill")
+                .stderr(Stdio::null())
+                .args([signal, &pid])
+                .status();
+            let deadline = Instant::now() + Duration::from_secs(seconds);
+            while Instant::now() < deadline {
+                if matches!(self.child.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
-            std::thread::sleep(Duration::from_millis(50));
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -251,20 +254,23 @@ pub fn stop_left_server(dir: &Path) {
     if !is_that_server {
         return;
     }
-    let _ = Command::new("kill")
-        .stderr(Stdio::null())
-        .args(["-INT", &pid])
-        .status();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        let alive = Command::new("kill")
-            .args(["-0", &pid])
+    // Fast shutdown, then immediate, then SIGKILL, as `Server`'s drop does.
+    for (signal, seconds) in [("-INT", 10), ("-QUIT", 10)] {
+        let _ = Command::new("kill")
             .stderr(Stdio::null())
+            .args([signal, &pid])
             .status();
-        if !alive.is_ok_and(|s| s.success()) {
-            return;
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        while Instant::now() < deadline {
+            let alive = Command::new("kill")
+                .args(["-0", &pid])
+                .stderr(Stdio::null())
+                .status();
+            if !alive.is_ok_and(|s| s.success()) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
     let _ = Command::new("kill")
         .stderr(Stdio::null())

@@ -1306,7 +1306,8 @@ fn abort(why: &str) -> ! {
 
 /// SIGINT to a database server: PostgreSQL's fast shutdown, which ends the sessions and exits only once its children
 /// have. A process-group signal would reach the server alone, since each child runs in a session of its own
-/// (`setsid()` in PostgreSQL's miscinit.c). SIGKILL only if it is still running after 30 seconds.
+/// (`setsid()` in PostgreSQL's miscinit.c). SIGQUIT, the immediate shutdown, if it is still running after 30 seconds,
+/// and SIGKILL only after that: a killed server leaves its shared memory segment behind.
 fn stop_server(pid: u32) {
     let send = |sig: &str| {
         let _ = Command::new("kill")
@@ -1325,12 +1326,14 @@ fn stop_server(pid: u32) {
                 !state.is_empty() && !state.starts_with('Z')
             })
     };
-    send("-INT");
-    for _ in 0..300 {
-        if !running() {
-            return;
+    for (signal, tenths) in [("-INT", 300), ("-QUIT", 100)] {
+        send(signal);
+        for _ in 0..tenths {
+            if !running() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
     send("-KILL");
 }
