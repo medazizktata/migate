@@ -1,9 +1,11 @@
 name: ci
-# The full suite: on every push to main and every pull request (the repository is public, so GitHub's runners cost
-# nothing), for releases (release.yml) and by hand. Commits run only the quick pre-commit hook. See docs/releasing.md.
+# The full suite: on every push to main and every pull request that changes more than docs (the repository is public,
+# so GitHub's runners cost nothing), for releases (release.yml) and by hand. Commits run only the quick pre-commit
+# hook. See docs/releasing.md.
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "backlog/**", "**.md"]
   workflow_call:
     inputs:
       runner:
@@ -16,6 +18,7 @@ on:
         default: ""
   workflow_dispatch:
   pull_request:
+    paths-ignore: ["docs/**", "backlog/**", "**.md"]
 
 permissions:
   contents: read

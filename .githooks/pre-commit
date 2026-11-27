@@ -1,13 +1,29 @@
 #!/usr/bin/env bash
-# Quick checks before every commit: formatting, lints and type checks, unit tests. The full set (docs, the sandbox
-# tests against real databases) is scripts/check.sh, which CI runs on every push to main and every pull request.
+# Quick checks before every commit, for what the commit changes (scripts/affected.sh): with no Rust staged, the
+# spelling of the staged files; otherwise formatting, then lints and type checks (tests included) of the packages the
+# staged files can affect. Building and running the tests takes minutes, so they run in CI, with the full set
+# (scripts/check.sh), on every push to main and every pull request.
 # Enable once per clone: git config core.hooksPath .githooks   (or: just hooks). Skip in an emergency: git commit --no-verify
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 bash scripts/check-sensitive.sh staged
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+packages=$(git diff --cached --name-only | bash scripts/affected.sh)
+if [ -z "$packages" ]; then
+  echo "pre-commit: no Rust changes; spelling only"
+  if [ -n "$staged" ] && command -v typos > /dev/null; then
+    printf '%s\n' "$staged" | xargs typos --force-exclude
+  fi
+  exit 0
+fi
 # shellcheck source=scripts/pinned-toolchain.sh
 source scripts/pinned-toolchain.sh
-echo "pre-commit: fmt, clippy, unit tests"
+selected=(--workspace)
+if [ "$packages" != all ]; then
+  while IFS= read -r p; do
+    [ -z "$p" ] || selected+=(--exclude "$p")
+  done <<< "$(git diff --cached --name-only | bash scripts/affected.sh --others)"
+fi
+echo "pre-commit: fmt, then clippy for: ${packages//$'\n'/ }"
 "$cargo" fmt --all --check || { echo "pre-commit: run 'cargo fmt --all' (or 'just fmt')" >&2; exit 1; }
-"$cargo" clippy --workspace --all-targets --locked -q -- -D warnings
-"$cargo" test --workspace --locked -q --lib --bins
+"$cargo" clippy "${selected[@]}" --all-targets --locked -q -- -D warnings

@@ -17,7 +17,8 @@ workflow that fails on GitHub's runners, or that GitHub does not start, runs aga
 | Mondays, or by hand | `runner-cleanup.yml` | old Rust toolchains and runner logs on the self-hosted runner | under 1 |
 | a run of `ci`, `guard` or `mutants` failing | `fallback.yml` | the same workflow again, on the self-hosted runner | none on GitHub |
 
-Every commit runs the quick checks locally (`.githooks/pre-commit`: formatting, clippy, unit tests), and every push
+Every commit runs the quick checks locally (`.githooks/pre-commit`: spelling for docs, formatting and clippy for the
+packages a change touches), and every push
 runs the sensitive-content check locally (`.githooks/pre-push`). The full suite, with the sandbox tests against real
 databases on every PostgreSQL version, runs in CI on the push.
 
