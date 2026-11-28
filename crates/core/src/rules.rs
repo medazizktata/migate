@@ -150,6 +150,12 @@ pub const RULES: &[Rule] = &[
         axes: "",
     },
     Rule {
+        id: "MG215",
+        name: "table-made-unlogged",
+        description: "A table was made UNLOGGED (PostgreSQL). Its changes are no longer written to the write-ahead log: a crash empties it, and replicas, the standby a failover promotes included, hold none of its rows. It also rewrites the table.",
+        axes: "D",
+    },
+    Rule {
         id: "MG203",
         name: "add-required-column-without-default",
         description: "A NOT NULL column without a default was added. Inserts from the running app, which does not know the column, fail; on a table with rows the migration itself can fail.",

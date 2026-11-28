@@ -2028,6 +2028,33 @@ fn postgres_a_table_the_migrations_rewrote_is_mg412() {
 }
 
 #[test]
+fn postgres_a_table_made_unlogged_is_mg215() {
+    let (code, out, err) = sandbox_check(&pg_repo("alter table users set unlogged;"), &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG215")
+            && l.contains("public.users")
+            && l.contains("a crash empties it")),
+        "{out}"
+    );
+    // A new unlogged table holds nothing yet; making one logged again loses nothing.
+    for (first, second) in [
+        (
+            "create table users (id serial primary key, email text not null, legacy text);",
+            "create unlogged table cache (k text);",
+        ),
+        (
+            "create unlogged table users (id serial primary key, email text not null, legacy text);",
+            "alter table users set logged;",
+        ),
+    ] {
+        let (_, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert!(!out.contains("MG215"), "{second}: {out}{err}");
+    }
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\

@@ -194,6 +194,9 @@ pub enum Detail {
         /// SQLite `WITHOUT ROWID`.
         #[serde(default)]
         without_rowid: bool,
+        /// PostgreSQL `UNLOGGED`: never written to the write-ahead log, so emptied after a crash and empty on replicas.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unlogged: bool,
     },
     Column(Column),
     PrimaryKey {
@@ -462,6 +465,7 @@ mod tests {
             detail: Detail::Table {
                 strict: false,
                 without_rowid: false,
+                unlogged: false,
             },
         }
     }

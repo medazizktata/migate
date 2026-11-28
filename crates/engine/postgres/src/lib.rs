@@ -980,8 +980,8 @@ pub fn snapshot(bin: &Path, url: &str) -> Result<Snapshot, String> {
         objects.push(top(s(&r, "ns"), s(&r, "ns"), Detail::Namespace {}));
     }
     for r in q(format!(
-        "select n.nspname as ns, c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace \
-         where {TABLE} and {USER_SCHEMA} and {}",
+        "select n.nspname as ns, c.relname as name, c.relpersistence = 'u' as unlogged from pg_class c \
+         join pg_namespace n on n.oid = c.relnamespace where {TABLE} and {USER_SCHEMA} and {}",
         not_ext("c.oid")
     ))? {
         objects.push(top(
@@ -990,6 +990,7 @@ pub fn snapshot(bin: &Path, url: &str) -> Result<Snapshot, String> {
             Detail::Table {
                 strict: false,
                 without_rowid: false,
+                unlogged: r["unlogged"].as_bool().unwrap_or_default(),
             },
         ));
     }

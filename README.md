@@ -108,6 +108,7 @@ exempt, and a marker accepts a deliberate emptying. So is an `UPDATE` with no `W
 version had to one literal in every row; a backfill of a column the change adds, or a value computed per row, passes.
 On PostgreSQL, a sequence the migrations set at or below the largest value its column holds (a `RESTART`, a `setval`)
 is an error (MG604), when the sandbox's database holds rows there.
+A table made `UNLOGGED` is an error (MG215): a crash empties it, and replicas never get its rows.
 A table left in a publication of updates or deletes with no replica identity (`REPLICA IDENTITY NOTHING`, its
 primary key dropped, or a table without one added) is an error too (MG213): PostgreSQL refuses every `UPDATE` and
 `DELETE` on it; a partitioned table published by its root is judged by each partition's identity. A table that leaves

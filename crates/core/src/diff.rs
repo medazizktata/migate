@@ -13,10 +13,10 @@ use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily
 use crate::{Finding, Severity};
 
 /// Every rule [`classify`] can emit.
-pub const EMITTED: [&str; 23] = [
-    "MG101", "MG201", "MG203", "MG204", "MG205", "MG206", "MG207", "MG208", "MG209", "MG210",
-    "MG301", "MG302", "MG303", "MG304", "MG305", "MG402", "MG501", "MG502", "MG503", "MG504",
-    "MG505", "MG601", "MG603",
+pub const EMITTED: [&str; 24] = [
+    "MG101", "MG215", "MG201", "MG203", "MG204", "MG205", "MG206", "MG207", "MG208", "MG209",
+    "MG210", "MG301", "MG302", "MG303", "MG304", "MG305", "MG402", "MG501", "MG502", "MG503",
+    "MG504", "MG505", "MG601", "MG603",
 ];
 
 /// One object that differs between the base and head snapshots.
@@ -581,6 +581,11 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
             emit("MG302", "unique index changed".into())
         }
         (Detail::Index(_), _) => emit("MG402", "index changed".into()),
+        (Detail::Table { unlogged: false, .. }, Detail::Table { unlogged: true, .. }) => emit(
+            "MG215",
+            "made UNLOGGED: a crash empties it, and replicas (a standby promoted after a failover) never get its rows"
+                .into(),
+        ),
         (Detail::View { .. }, _) => emit("MG502", "view definition changed".into()),
         (_, Detail::Trigger { definition, .. }) => {
             emit("MG504", format!("trigger changed to: {definition}"))
@@ -769,6 +774,7 @@ mod tests {
                 Detail::Table {
                     strict: false,
                     without_rowid: false,
+                    unlogged: false,
                 },
             ),
             column(
@@ -965,6 +971,7 @@ mod tests {
                         Detail::Table {
                             strict: false,
                             without_rowid: false,
+                            unlogged: false,
                         },
                     ),
                 ),
@@ -1140,6 +1147,22 @@ mod tests {
                 good: with_extra(vec![en(&["sad", "ok", "happy"])]),
             },
             Case {
+                rule: "MG215",
+                base: b(),
+                bad: with(
+                    b(),
+                    top(
+                        "t",
+                        Detail::Table {
+                            strict: false,
+                            without_rowid: false,
+                            unlogged: true,
+                        },
+                    ),
+                ),
+                good: b(),
+            },
+            Case {
                 rule: "MG603",
                 base: with_extra(vec![seq.clone()]),
                 bad: b(),
@@ -1272,6 +1295,7 @@ mod tests {
                 Detail::Table {
                     strict: false,
                     without_rowid: false,
+                    unlogged: false,
                 },
             ),
             Object {
@@ -1713,6 +1737,7 @@ mod tests {
                 Detail::Table {
                     strict: false,
                     without_rowid: false,
+                    unlogged: false,
                 },
             ),
             Object {

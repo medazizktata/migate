@@ -345,6 +345,7 @@ fn read_namespace(conn: &Connection, ns: &str, objects: &mut Vec<Object>) -> Res
                     detail: Detail::Table {
                         strict,
                         without_rowid,
+                        unlogged: false,
                     },
                 });
                 read_table(conn, ns, name, text, without_rowid, objects)?;

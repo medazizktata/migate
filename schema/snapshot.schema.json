@@ -212,6 +212,10 @@
               "type": "boolean",
               "default": false
             },
+            "unlogged": {
+              "description": "PostgreSQL `UNLOGGED`: never written to the write-ahead log, so emptied after a crash and empty on replicas.",
+              "type": "boolean"
+            },
             "without_rowid": {
               "description": "SQLite `WITHOUT ROWID`.",
               "type": "boolean",
