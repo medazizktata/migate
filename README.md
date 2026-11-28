@@ -105,6 +105,8 @@ the table and creates it again under its own name leaves no trace without rows: 
 A SQL migration that empties a table outright (a `DELETE` with no `WHERE`, also inside a `WITH`, or a `TRUNCATE`) is an
 error from its text (MG107), rows or not, in a check with a `[sandbox]` section; a table the same migration creates is
 exempt, and a marker accepts a deliberate emptying.
+On PostgreSQL, a sequence the migrations set at or below the largest value its column holds (a `RESTART`, a `setval`)
+is an error (MG604), when the sandbox's database holds rows there.
 
 An intended breaking change (the contract step of expand/contract) is accepted by a comment in the new migration, naming
 one rule and one object, with a reason:

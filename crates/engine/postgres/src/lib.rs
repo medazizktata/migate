@@ -442,6 +442,57 @@ impl engine::Database for Db<'_> {
     fn schema_sql(&self) -> Result<BTreeMap<String, String>, String> {
         Ok(BTreeMap::new())
     }
+    fn sequences_behind(&self) -> Result<Vec<migate_core::engine::SequenceBehind>, String> {
+        // Sequences a column owns, by `OWNED BY` (serial) or as its identity, ascending, on an integer column.
+        let owned = rows(
+            &self.0.bin,
+            &self.0.url,
+            &format!(
+                "select quote_ident(sn.nspname) || '.' || quote_ident(s.relname) as seq_sql, \
+                 sn.nspname || '.' || s.relname as seq, \
+                 quote_ident(n.nspname) || '.' || quote_ident(c.relname) as tbl_sql, quote_ident(a.attname) as col_sql, \
+                 n.nspname || '.' || c.relname || '.' || a.attname as col, sq.seqincrement as inc \
+                 from pg_depend d join pg_class s on s.oid = d.objid and s.relkind = 'S' \
+                 join pg_namespace sn on sn.oid = s.relnamespace join pg_sequence sq on sq.seqrelid = s.oid \
+                 join pg_class c on c.oid = d.refobjid join pg_namespace n on n.oid = c.relnamespace \
+                 join pg_attribute a on a.attrelid = c.oid and a.attnum = d.refobjsubid \
+                 where d.deptype in ('a', 'i') and d.refobjsubid > 0 and sq.seqincrement > 0 \
+                 and a.atttypid in ('int2'::regtype, 'int4'::regtype, 'int8'::regtype) and {TABLE} and {USER_SCHEMA}"
+            ),
+        )?;
+        if owned.is_empty() {
+            return Ok(Vec::new());
+        }
+        let parts: Vec<String> = owned
+            .iter()
+            .map(|o| {
+                format!(
+                    "select {seq} as seq, {col} as col, \
+                     (select case when is_called then last_value + {inc} else last_value end from {seq_sql}) as next, \
+                     (select max({col_sql}) from {tbl_sql}) as max",
+                    seq = literal(s(o, "seq")),
+                    col = literal(s(o, "col")),
+                    inc = o["inc"].as_i64().unwrap_or(1),
+                    seq_sql = s(o, "seq_sql"),
+                    col_sql = s(o, "col_sql"),
+                    tbl_sql = s(o, "tbl_sql"),
+                )
+            })
+            .collect();
+        let query = format!(
+            "select * from ({}) x where next <= max",
+            parts.join(" union all ")
+        );
+        Ok(rows(&self.0.bin, &self.0.url, &query)?
+            .iter()
+            .map(|r| migate_core::engine::SequenceBehind {
+                sequence: s(r, "seq").into(),
+                column: s(r, "col").into(),
+                next: r["next"].as_i64().unwrap_or_default(),
+                max: r["max"].as_i64().unwrap_or_default(),
+            })
+            .collect())
+    }
     /// None needed: PostgreSQL drops a referenced table only with its references, which the diff reports.
     fn table_identities(&self) -> Result<BTreeMap<String, String>, String> {
         Ok(BTreeMap::new())

@@ -270,6 +270,12 @@ pub const RULES: &[Rule] = &[
         axes: "B",
     },
     Rule {
+        id: "MG604",
+        name: "sequence-behind-column",
+        description: "A sequence's next value is one its column already holds (a RESTART or setval below the column's values). The running app's inserts collide with existing keys.",
+        axes: "B",
+    },
+    Rule {
         id: "MG701",
         name: "newer-than-production",
         description: "A migration uses syntax the engine version production runs (target_version) does not have. It runs in the sandbox and fails at deploy.",

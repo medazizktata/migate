@@ -1792,6 +1792,33 @@ fn pg_repo_from(first: &str, second: &str) -> Repo {
 }
 
 #[test]
+fn postgres_a_sequence_set_below_its_columns_values_is_mg604() {
+    let (code, out, err) = sandbox_check(
+        &pg_repo(
+            "insert into users (email) values ('a'), ('b');\nalter sequence users_id_seq restart with 1;",
+        ),
+        &[],
+    );
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG604")
+            && l.contains("public.users_id_seq")
+            && l.contains("next value 1, but public.users.id already holds up to ")),
+        "{out}"
+    );
+    // Moved past the values the column holds: inserts still get new ones.
+    let (code, out, err) = sandbox_check(
+        &pg_repo(
+            "insert into users (email) values ('a'), ('b');\nalter sequence users_id_seq restart with 100;",
+        ),
+        &[],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG604"), "{out}");
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\

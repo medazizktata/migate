@@ -26,6 +26,18 @@ pub trait Sandbox {
 /// Syntax a target engine version rejects: (line, feature, the first version that runs it).
 pub type Syntax = Vec<(u32, String, String)>;
 
+/// A sequence a column takes its values from, whose next value is one the column already holds: the running app's
+/// inserts collide with existing keys, or duplicate them where there is no key (MG604).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SequenceBehind {
+    /// `namespace.sequence`.
+    pub sequence: String,
+    /// `namespace.table.column`.
+    pub column: String,
+    pub next: i64,
+    pub max: i64,
+}
+
 /// What re-writing the rows a table holds, each unchanged and under its own id, shows about one of its triggers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TriggerProbe {
@@ -63,6 +75,9 @@ pub trait Database {
     /// Whether `trigger` on `table` would refuse any row the table holds if it were written again. Never writes to the
     /// database itself.
     fn probe_trigger(&self, table: &str, trigger: &str) -> Result<TriggerProbe, String>;
+    /// Every ascending sequence a column owns whose next value is at or below that column's largest value. Empty for
+    /// an engine without sequences.
+    fn sequences_behind(&self) -> Result<Vec<SequenceBehind>, String>;
     /// Each table's storage identity, `namespace.table` -> a token that changes when the table is dropped and created
     /// again (a rebuild, copy-and-swap) but not when it is altered. Empty for an engine where a rebuild cannot delete a
     /// child's rows on its own (PostgreSQL refuses to drop a referenced table without dropping the reference, which

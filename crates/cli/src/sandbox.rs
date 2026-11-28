@@ -428,6 +428,7 @@ pub fn run(
     let rows_before = project_keys(db.row_counts()?);
     let unmodelled_before = db.unmodelled()?;
     let privileges_before = db.privileges()?;
+    let behind_before = db.sequences_behind()?;
     let values_before = project_keys(db.value_counts()?);
     let schema_before = if unread {
         db.schema_sql()?
@@ -617,6 +618,20 @@ pub fn run(
         &db.privileges()?,
         &columns_after,
     ));
+    for b in db.sequences_behind()? {
+        if !behind_before.iter().any(|was| was.sequence == b.sequence) {
+            findings.push(Finding::new(
+                "MG604",
+                Severity::Error,
+                b.sequence,
+                format!(
+                    "next value {}, but {} already holds up to {}: the running app's inserts collide with existing \
+                     keys",
+                    b.next, b.column, b.max
+                ),
+            ));
+        }
+    }
     let unmodelled_after = db.unmodelled()?;
     for key in unmodelled_before
         .keys()
