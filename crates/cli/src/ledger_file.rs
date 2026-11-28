@@ -100,7 +100,7 @@ pub fn write(path: &Path, ledger: &Ledger, format: Format) -> Result<(), String>
             ledger.iter().map(|(id, e)| (id, &e.sha256)).collect();
         let mut text = serde_json::to_string_pretty(&names).map_err(|e| e.to_string())?;
         text.push('\n');
-        return fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()));
+        return replace(path, &text);
     }
     let stored: BTreeMap<&String, Stored> = ledger
         .iter()
@@ -116,5 +116,43 @@ pub fn write(path: &Path, ledger: &Ledger, format: Format) -> Result<(), String>
         .collect();
     let mut text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
     text.push('\n');
-    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    replace(path, &text)
+}
+
+/// Write `text` beside `path`, flush it to disk, then rename it over `path`: a crash or a full disk mid-write leaves
+/// the old ledger whole rather than a truncated one.
+fn replace(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let temp = path.with_file_name(format!(".{name}.tmp"));
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let mut file = fs::File::create(&temp).map_err(|e| at(&temp, e))?;
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        .map_err(|e| at(&temp, e))?;
+    fs::rename(&temp, path).map_err(|e| at(path, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replace;
+
+    #[test]
+    fn a_write_that_fails_leaves_the_old_ledger_whole() {
+        let dir = std::env::temp_dir().join(format!("migate-ledger-write-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ledger.json");
+        replace(&path, "old\n").unwrap();
+        replace(&path, "new\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
+        assert!(!dir.join(".ledger.json.tmp").exists());
+        // The new text cannot be written (its temporary path is taken by a folder): the ledger keeps what it held.
+        std::fs::create_dir(dir.join(".ledger.json.tmp")).unwrap();
+        assert!(replace(&path, "lost\n").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
