@@ -945,6 +945,17 @@ fn unmodelled_query() -> String {
              join pg_namespace pns on pns.oid = pc.relnamespace where c.relkind in ('r', 'p', 'f') and {USER_SCHEMA}",
             rel("h.inhrelid")
         ),
+        // Cluster-wide, outside any schema: a role's search_path or timeouts change what the running app's sessions do.
+        "select 'role setting ' || coalesce(r.rolname, 'of every role') || coalesce(' in database ' || d.datname, ''), \
+         array_to_string(s.setconfig, ', ') from pg_db_role_setting s left join pg_roles r on r.oid = s.setrole \
+         left join pg_database d on d.oid = s.setdatabase"
+            .to_string(),
+        // What tables, sequences, functions and schemas created later grant: the next migration's new table, say.
+        "select 'default privileges of ' || pg_get_userbyid(a.defaclrole) || coalesce(' in schema ' || n.nspname, '') \
+         || ' on ' || case a.defaclobjtype when 'r' then 'tables' when 'S' then 'sequences' when 'f' then 'functions' \
+         when 'T' then 'types' when 'n' then 'schemas' else a.defaclobjtype::text end, a.defaclacl::text \
+         from pg_default_acl a left join pg_namespace n on n.oid = a.defaclnamespace"
+            .to_string(),
         format!(
             "select 'foreign table ' || {named}, (select string_agg(a.attname || ' ' \
              || format_type(a.atttypid, a.atttypmod), ', ' order by a.attnum) from pg_attribute a \

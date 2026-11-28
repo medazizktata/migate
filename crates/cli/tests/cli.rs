@@ -2081,6 +2081,36 @@ fn postgres_a_lost_grant_option_is_an_mg211_warning() {
 }
 
 #[test]
+fn postgres_role_settings_and_default_privileges_are_named_as_not_checked() {
+    let first = "create role app_reader;\n\
+        create table users (id serial primary key, email text not null, legacy text);\n\
+        alter default privileges grant select on tables to app_reader;";
+    for (second, key) in [
+        (
+            "alter role app_reader set search_path to private;",
+            "role setting app_reader",
+        ),
+        (
+            "alter default privileges revoke select on tables from app_reader;",
+            "default privileges of postgres on tables",
+        ),
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with("warning") && l.contains("MG801") && l.contains(key)),
+            "{second}: {out}"
+        );
+    }
+    let (_, out, err) = sandbox_check(
+        &pg_repo_from(first, "alter table users add column note text;"),
+        &[],
+    );
+    assert!(!out.contains("MG801"), "{out}{err}");
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\
