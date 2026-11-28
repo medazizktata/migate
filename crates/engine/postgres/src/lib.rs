@@ -442,6 +442,21 @@ impl engine::Database for Db<'_> {
     fn schema_sql(&self) -> Result<BTreeMap<String, String>, String> {
         Ok(BTreeMap::new())
     }
+    fn table_storage(&self) -> Result<BTreeMap<String, String>, String> {
+        // The files of the table (its partitions, if partitioned) and of every index on it, by name: a rebuilt index
+        // can keep its file under a new oid, and a new collation rebuilds one where the table keeps its own.
+        let parts = "select relid from pg_partition_tree(c.oid) where isleaf union select c.oid";
+        let query = format!(
+            "select n.nspname || '.' || c.relname as tbl, (select string_agg(r.relname || '=' || \
+             pg_relation_filenode(r.oid), ',' order by r.relname) from pg_class r where r.oid in ({parts} \
+             union select i.indexrelid from pg_index i where i.indrelid in ({parts}))) as storage \
+             from pg_class c join pg_namespace n on n.oid = c.relnamespace where {TABLE} and {USER_SCHEMA}"
+        );
+        Ok(rows(&self.0.bin, &self.0.url, &query)?
+            .iter()
+            .map(|r| (s(r, "tbl").to_string(), s(r, "storage").to_string()))
+            .collect())
+    }
     fn replication(&self) -> Result<Vec<migate_core::engine::Replication>, String> {
         // DEFAULT identifies a row by the primary key, USING INDEX by that index: either one gone leaves none, as
         // NOTHING does. FULL needs no index. A partitioned table published by its root is judged by each partition's

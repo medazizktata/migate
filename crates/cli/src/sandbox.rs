@@ -430,6 +430,7 @@ pub fn run(
     let privileges_before = db.privileges()?;
     let behind_before = db.sequences_behind()?;
     let replication_before = db.replication()?;
+    let storage_before = db.table_storage()?;
     let values_before = project_keys(db.value_counts()?);
     let schema_before = if unread {
         db.schema_sql()?
@@ -767,6 +768,52 @@ pub fn run(
         }
     }
 
+    // "It can rewrite the table": not when the table and its indexes kept their files. Except timestamp to timestamptz,
+    // which is in place only in a UTC session: the sandbox's zone is the machine's unless `settings` gives production's
+    // or the migration sets its own.
+    let storage_after = db.table_storage()?;
+    let column = |snap: &Snapshot, label: &str| {
+        snap.objects()
+            .iter()
+            .find(|o| {
+                o.kind() == Kind::Column
+                    && label
+                        == format!(
+                            "{}.{}.{}",
+                            o.namespace,
+                            o.parent.as_deref().unwrap_or_default(),
+                            o.name
+                        )
+            })
+            .and_then(|o| match &o.detail {
+                Detail::Column(c) => Some(c.data_type.raw.clone()),
+                _ => None,
+            })
+    };
+    for f in findings
+        .iter_mut()
+        .filter(|f| matches!(f.rule, "MG206" | "MG208") && f.severity == Severity::Warning)
+    {
+        let table = f.object.rsplit_once('.').map_or("", |(t, _)| t);
+        let zoned = column(&before, &f.object)
+            .is_some_and(|t| t.starts_with("timestamp") && !t.contains("with time zone"))
+            && column(&after, &f.object).is_some_and(|t| t.contains("with time zone"));
+        let declared = cfg
+            .settings
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("timezone"))
+            || added
+                .iter()
+                .any(|(p, sql)| p.ends_with(".sql") && migate_core::emptied::sets_time_zone(sql));
+        if (!zoned || declared)
+            && storage_before
+                .get(table)
+                .is_some_and(|was| storage_after.get(table) == Some(was))
+        {
+            f.severity = Severity::Note;
+            f.message.push_str("; the table and its indexes kept their storage in the sandbox: changed in place, no rewrite");
+        }
+    }
     match (&cfg.test, migrated) {
         (Some(test), true) => {
             let recorded = db.count_rows(history)?;

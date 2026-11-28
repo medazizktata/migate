@@ -170,7 +170,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG206",
         name: "change-type",
-        description: "A column's type or collation changed without narrowing. It can rewrite the table.",
+        description: "A column's type or collation changed without narrowing. It can rewrite the table. A note on PostgreSQL when the sandbox saw the table and its indexes keep their storage; timestamp to timestamptz stays a warning unless the migration or `settings` gives the session's zone, which decides it.",
         axes: "L",
     },
     Rule {
@@ -182,7 +182,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG208",
         name: "change-generated-or-identity",
-        description: "A generated or identity column was added or changed. It can rewrite the table.",
+        description: "A generated or identity column was added or changed. It can rewrite the table. A note on PostgreSQL when the sandbox saw the table and its indexes keep their storage (a virtual generated column).",
         axes: "L",
     },
     Rule {

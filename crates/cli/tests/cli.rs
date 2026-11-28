@@ -1952,6 +1952,52 @@ fn postgres_a_table_renamed_behind_a_view_under_its_old_name_passes() {
 }
 
 #[test]
+fn postgres_a_type_change_the_table_kept_its_storage_through_is_a_note() {
+    let first = "create table users (id serial primary key, email text not null, legacy varchar(20), at timestamp);\n\
+        create index users_email on users (email);";
+    let mg206 = |second: &str| {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        out.lines()
+            .filter(|l| l.contains("MG206"))
+            .map(|l| l.split_whitespace().next().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        mg206("alter table users alter column legacy type text;"),
+        ["note"]
+    );
+    // A rewrite, an index rebuilt for a new collation, and a change that rewrites outside a UTC session.
+    for second in [
+        "alter table users alter column id type bigint;",
+        "alter table users alter column email type text collate \"C\";",
+        "alter table users alter column at type timestamptz;",
+    ] {
+        assert_eq!(mg206(second), ["warning"], "{second}");
+    }
+    // A migration that sets its own zone decides it in production too.
+    assert_eq!(
+        mg206("set time zone 'UTC';\nalter table users alter column at type timestamptz;"),
+        ["note"]
+    );
+    // With production's zone declared, the sandbox's measurement stands for it.
+    for (zone, says) in [("UTC", "note"), ("Africa/Tunis", "warning")] {
+        let r = pg_repo_from(first, "alter table users alter column at type timestamptz;");
+        r.write(
+            "migate.toml",
+            &format!("{PG_TOML}settings = {{ timezone = \"{zone}\" }}\n"),
+        );
+        let (code, out, err) = sandbox_check(&r, &[]);
+        assert_eq!(code, 0, "{zone}: {out}{err}");
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with(says) && l.contains("MG206")),
+            "{zone}: {out}"
+        );
+    }
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\

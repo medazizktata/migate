@@ -108,6 +108,25 @@ fn created_table(words: &[&Tok]) -> Option<String> {
     }
 }
 
+/// Whether a statement in `sql` sets the session's time zone (`SET [SESSION | LOCAL] TIME ZONE ...`, `SET timezone
+/// ...`): what the server's default zone would decide, the migration decides itself.
+pub fn sets_time_zone(sql: &str) -> bool {
+    statements(&lex(sql)).iter().any(|s| {
+        let words: Vec<&Tok> = s.iter().map(|(_, t, _)| t).collect();
+        let mut i = 1;
+        if words
+            .get(i)
+            .is_some_and(|t| t.is("SESSION") || t.is("LOCAL"))
+        {
+            i += 1;
+        }
+        words.first().is_some_and(|t| t.is("SET"))
+            && (words.get(i).is_some_and(|t| t.is("TIMEZONE"))
+                || words.get(i).is_some_and(|t| t.is("TIME"))
+                    && words.get(i + 1).is_some_and(|t| t.is("ZONE")))
+    })
+}
+
 /// Columns a top-level `UPDATE` with no `WHERE` and no `FROM` sets to one literal (a string, a number, `TRUE`,
 /// `FALSE`, `NULL`, `DEFAULT`) in every row, as `(line, table as written, column)`: whatever each row held there is
 /// gone. A value computed from the row (a backfill) keeps it. A table the same text creates first is left out.
@@ -340,7 +359,7 @@ fn dollar_tag(c: &[char], i: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{emptied_tables, overwritten};
+    use super::{emptied_tables, overwritten, sets_time_zone};
 
     fn found(sql: &str) -> Vec<(u32, String)> {
         emptied_tables(sql)
@@ -360,6 +379,26 @@ mod tests {
             found("WITH gone AS (SELECT 1) DELETE FROM t RETURNING *;"),
             [(1, "t".to_string())]
         );
+    }
+
+    #[test]
+    fn a_set_time_zone_statement_is_seen() {
+        for sql in [
+            "set time zone 'UTC';\nalter table t alter column c type timestamptz;",
+            "SET SESSION TIME ZONE 'UTC';",
+            "set local timezone = 'UTC';",
+            "SET TimeZone TO 'UTC';",
+        ] {
+            assert!(sets_time_zone(sql), "{sql}");
+        }
+        for sql in [
+            "-- set time zone 'UTC';\nselect 1;",
+            "select 'set time zone';",
+            "set search_path = public;",
+            "create function f() returns void language sql as $$ set time zone 'UTC' $$;",
+        ] {
+            assert!(!sets_time_zone(sql), "{sql}");
+        }
     }
 
     #[test]

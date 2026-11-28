@@ -92,6 +92,9 @@ pub trait Database {
     /// Every ascending sequence a column owns whose next value is at or below that column's largest value. Empty for
     /// an engine without sequences.
     fn sequences_behind(&self) -> Result<Vec<SequenceBehind>, String>;
+    /// Each table's storage, `namespace.table` -> a token that changes when the engine rewrites the table or rebuilds
+    /// one of its indexes, and not when it changes the table in place. Empty for an engine that does not tell.
+    fn table_storage(&self) -> Result<BTreeMap<String, String>, String>;
     /// Every table's place in logical replication. Empty for an engine without publications.
     fn replication(&self) -> Result<Vec<Replication>, String>;
     /// Each table's storage identity, `namespace.table` -> a token that changes when the table is dropped and created

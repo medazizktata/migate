@@ -906,6 +906,9 @@ impl engine::Database for File {
     fn sequences_behind(&self) -> Result<Vec<engine::SequenceBehind>, String> {
         Ok(Vec::new())
     }
+    fn table_storage(&self) -> Result<BTreeMap<String, String>, String> {
+        Ok(BTreeMap::new())
+    }
     fn replication(&self) -> Result<Vec<engine::Replication>, String> {
         Ok(Vec::new())
     }
