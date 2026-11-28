@@ -1819,6 +1819,43 @@ fn postgres_a_sequence_set_below_its_columns_values_is_mg604() {
 }
 
 #[test]
+fn postgres_a_published_table_left_without_replica_identity_is_mg213() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create table events (at timestamptz, what text);\n\
+        create publication changes for table users;";
+    for second in [
+        "alter table users replica identity nothing;",
+        "alter table users drop constraint users_pkey;",
+        "alter publication changes add table events;",
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 2, "{second}: {out}{err}");
+        assert!(
+            out.lines().any(|l| l.starts_with("error")
+                && l.contains("MG213")
+                && l.contains("UPDATE and DELETE on it fail")),
+            "{second}: {out}"
+        );
+    }
+    // FULL identifies a row by all its columns; a publication of inserts alone needs no identity.
+    for (first, second) in [
+        (
+            first,
+            "alter table events replica identity full;\nalter publication changes add table events;",
+        ),
+        (
+            "create table users (id serial primary key, email text not null, legacy text);\n\
+             create publication changes for table users with (publish = 'insert');",
+            "alter table users replica identity nothing;",
+        ),
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(!out.contains("MG213"), "{second}: {out}");
+    }
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\

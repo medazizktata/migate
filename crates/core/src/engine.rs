@@ -78,6 +78,10 @@ pub trait Database {
     /// Every ascending sequence a column owns whose next value is at or below that column's largest value. Empty for
     /// an engine without sequences.
     fn sequences_behind(&self) -> Result<Vec<SequenceBehind>, String>;
+    /// Every table, `namespace.table`, in a publication that publishes updates or deletes without a replica identity
+    /// to publish them by: the engine refuses each UPDATE and DELETE on it (MG213). Empty for an engine without
+    /// publications.
+    fn unreplicable(&self) -> Result<Vec<String>, String>;
     /// Each table's storage identity, `namespace.table` -> a token that changes when the table is dropped and created
     /// again (a rebuild, copy-and-swap) but not when it is altered. Empty for an engine where a rebuild cannot delete a
     /// child's rows on its own (PostgreSQL refuses to drop a referenced table without dropping the reference, which

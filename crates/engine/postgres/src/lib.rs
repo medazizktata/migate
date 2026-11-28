@@ -442,6 +442,23 @@ impl engine::Database for Db<'_> {
     fn schema_sql(&self) -> Result<BTreeMap<String, String>, String> {
         Ok(BTreeMap::new())
     }
+    fn unreplicable(&self) -> Result<Vec<String>, String> {
+        // DEFAULT identifies a row by the primary key, USING INDEX by that index: either one gone leaves none, as
+        // NOTHING does. FULL needs no index.
+        Ok(rows(
+            &self.0.bin,
+            &self.0.url,
+            "select distinct t.schemaname || '.' || t.tablename as tbl from pg_publication_tables t \
+             join pg_publication p on p.pubname = t.pubname \
+             join pg_class c on c.oid = (quote_ident(t.schemaname) || '.' || quote_ident(t.tablename))::regclass \
+             where (p.pubupdate or p.pubdelete) and c.relreplident <> 'f' \
+             and not exists (select 1 from pg_index i where i.indrelid = c.oid \
+             and (i.indisreplident or (c.relreplident = 'd' and i.indisprimary)))",
+        )?
+        .iter()
+        .map(|r| s(r, "tbl").into())
+        .collect())
+    }
     fn sequences_behind(&self) -> Result<Vec<migate_core::engine::SequenceBehind>, String> {
         // Sequences a column owns, by `OWNED BY` (serial) or as its identity, ascending, on an integer column.
         let owned = rows(

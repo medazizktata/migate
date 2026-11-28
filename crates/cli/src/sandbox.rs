@@ -429,6 +429,7 @@ pub fn run(
     let unmodelled_before = db.unmodelled()?;
     let privileges_before = db.privileges()?;
     let behind_before = db.sequences_behind()?;
+    let unreplicable_before = db.unreplicable()?;
     let values_before = project_keys(db.value_counts()?);
     let schema_before = if unread {
         db.schema_sql()?
@@ -660,6 +661,18 @@ pub fn run(
                      keys",
                     b.next, b.column, b.max
                 ),
+            ));
+        }
+    }
+    for table in db.unreplicable()? {
+        if !unreplicable_before.contains(&table) {
+            findings.push(Finding::new(
+                "MG213",
+                Severity::Error,
+                table,
+                "published with its updates or deletes, but with no replica identity (no primary key, the index \
+                 named dropped, or NOTHING): UPDATE and DELETE on it fail"
+                    .to_string(),
             ));
         }
     }

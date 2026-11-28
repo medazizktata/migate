@@ -138,6 +138,12 @@ pub const RULES: &[Rule] = &[
         axes: "BLD",
     },
     Rule {
+        id: "MG213",
+        name: "published-without-replica-identity",
+        description: "A table in a publication that publishes updates or deletes has no replica identity: REPLICA IDENTITY NOTHING, its primary key or the identity index dropped, or a table without one added to the publication. PostgreSQL refuses every UPDATE and DELETE on it. Give it a primary key or REPLICA IDENTITY FULL first.",
+        axes: "B",
+    },
+    Rule {
         id: "MG203",
         name: "add-required-column-without-default",
         description: "A NOT NULL column without a default was added. Inserts from the running app, which does not know the column, fail; on a table with rows the migration itself can fail.",
