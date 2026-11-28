@@ -395,9 +395,9 @@ mod tests {
 
     #[test]
     fn every_rule_the_core_emits_is_catalogued() {
-        // The rules the ledger and order modules emit are listed here; the classifier lists its own.
+        // The rules the ledger, order and replication modules emit are listed here; the classifier lists its own.
         for id in [
-            "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007",
+            "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007", "MG213", "MG214",
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }

@@ -665,40 +665,10 @@ pub fn run(
             ));
         }
     }
-    for now in db.replication()? {
-        let was = replication_before.iter().find(|b| b.table == now.table);
-        if now.refused && !was.is_some_and(|b| b.refused) {
-            findings.push(Finding::new(
-                "MG213",
-                Severity::Error,
-                &now.table,
-                "published with its updates or deletes, but with no replica identity (no primary key, the index \
-                 named dropped, or NOTHING): UPDATE and DELETE on it fail",
-            ));
-        }
-        let Some(was) = was else { continue };
-        for p in was
-            .publications
-            .iter()
-            .filter(|p| !now.publications.contains(p))
-        {
-            findings.push(Finding::new(
-                "MG214",
-                Severity::Warning,
-                &now.table,
-                format!("left publication {p}: its subscribers stop receiving its changes"),
-            ));
-        }
-        if was.full && !now.full {
-            findings.push(Finding::new(
-                "MG214",
-                Severity::Warning,
-                &now.table,
-                "replica identity no longer FULL: subscribers get only the key of an updated or deleted row's old \
-                 version",
-            ));
-        }
-    }
+    findings.extend(migate_core::replication::changed(
+        &replication_before,
+        &db.replication()?,
+    ));
     let unmodelled_after = db.unmodelled()?;
     for key in unmodelled_before
         .keys()
