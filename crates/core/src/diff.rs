@@ -449,7 +449,9 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
         }
         (Detail::Index(_), _) => emit("MG402", "index changed".into()),
         (Detail::View { .. }, _) => emit("MG502", "view definition changed".into()),
-        (Detail::Trigger { .. }, _) => emit("MG504", "trigger changed".into()),
+        (_, Detail::Trigger { definition, .. }) => {
+            emit("MG504", format!("trigger changed to: {definition}"))
+        }
         (Detail::Routine { arguments: x, .. }, Detail::Routine { arguments: y, .. }) if x != y => {
             emit(
                 "MG505",

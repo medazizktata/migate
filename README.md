@@ -118,7 +118,7 @@ The finding stays in the report as a note. A marker with no reason, one that mat
 several objects (`users.legacy` when two schemas each drop one: write `public.users.legacy`) is an error (MG901), and
 nothing accepts a failing old-version test.
 
-Triggers a migration adds or changes are always errors (MG503, MG504): nothing migate can see proves the running app
+Triggers a migration adds or changes, disabling one included, are always errors (MG503, MG504): nothing migate can see proves the running app
 never writes what a new trigger refuses. Not the rows the database already holds, either: a migration that fills a new
 column and then requires it passes every stored row and refuses every insert from the old app. When stored rows would
 already be refused, the error says how many. Each trigger error prints the marker that accepts it, ready to copy; the

@@ -1772,19 +1772,44 @@ test = "sh old_app.sh"
 "#;
 
 fn pg_repo(second: &str) -> Repo {
+    pg_repo_from(
+        "create table users (id serial primary key, email text not null, legacy text);",
+        second,
+    )
+}
+
+fn pg_repo_from(first: &str, second: &str) -> Repo {
     let r = Repo::new();
     r.write("migate.toml", PG_TOML);
     r.write("apply.sh", PG_APPLY);
     r.write("old_app.sh", PG_OLD_APP);
-    r.write(
-        "migrations/0001_init.sql",
-        "create table users (id serial primary key, email text not null, legacy text);",
-    );
+    r.write("migrations/0001_init.sql", first);
     r.commit("init");
     r.git(&["checkout", "-q", "-b", "pr"]);
     r.write("migrations/0002_change.sql", second);
     r.commit("change");
     r
+}
+
+#[test]
+fn postgres_a_disabled_trigger_is_mg504() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\
+        create trigger users_touch before insert on users for each row execute function touch();";
+    let (code, out, err) = sandbox_check(
+        &pg_repo_from(first, "alter table users disable trigger users_touch;"),
+        &[],
+    );
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG504")
+            && l.contains("public.users.users_touch")
+            && l.contains("-- disabled")),
+        "{out}"
+    );
+    let (code, out, err) = sandbox_check(&pg_repo_from(first, "select 1;"), &[]);
+    assert_eq!(code, 0, "{out}{err}");
 }
 
 #[test]
