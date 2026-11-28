@@ -99,6 +99,16 @@ impl Drop for Repo {
     }
 }
 
+/// A path a test made outside a [`Repo`], removed when the test ends, passed or not.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 const ORDERS: &str = "db/migrate/20260101000000_create_orders.rb";
 const TOTAL: &str = "db/migrate/20260102000000_add_total.rb";
 
@@ -1489,6 +1499,7 @@ fn a_run_cleans_up_what_a_killed_run_left_behind() {
         .unwrap()
         .as_nanos();
     let own_tmp = std::env::temp_dir().join(format!("migate-sweep-test-{unique}"));
+    let _gone = Gone(own_tmp.clone());
     fs::create_dir_all(&own_tmp).unwrap();
     let left = own_tmp.join("migate").join(format!("run-{dead}-1"));
     r.git(&[
@@ -1513,6 +1524,7 @@ fn a_killed_runs_worktree_records_are_pruned_in_its_own_repository() {
     let a = sandbox_repo(&slow, "ALTER TABLE users ADD COLUMN nickname TEXT;");
     let b = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
     let own_tmp = std::env::temp_dir().join(format!("migate-prune-test-{}", std::process::id()));
+    let _gone = Gone(own_tmp.clone());
     fs::create_dir_all(&own_tmp).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_migate"))
         .current_dir(&a.dir)
@@ -2384,6 +2396,7 @@ fn an_interrupted_postgres_run_stops_its_server() {
 fn the_next_run_stops_the_server_a_killed_run_left() {
     let r = pg_repo("alter table users add column nickname text;");
     let own_tmp = std::env::temp_dir().join(format!("migate-pg-kill-{}", std::process::id()));
+    let _gone = Gone(own_tmp.clone());
     fs::create_dir_all(&own_tmp).unwrap();
     r.write(
         "slow.toml",
@@ -4144,6 +4157,7 @@ fn setup_writes_the_gitignored_config_a_suite_needs() {
 fn project_tools_keep_their_logs_and_registry_inside_the_run() {
     // Wrangler writes its debug logs and dev registry under HOME unless told otherwise; telemetry is off in a sandbox.
     let seen = std::env::temp_dir().join(format!("migate-env-seen-{}", std::process::id()));
+    let _gone = Gone(seen.clone());
     let probe = format!(
         "migrate = 'printf \"%s|%s|%s|%s\" \"$WRANGLER_LOG_PATH\" \"$WRANGLER_REGISTRY_PATH\" \"$WRANGLER_SEND_METRICS\" \"$(ls -a {{dir}}/.. | grep -c metadata_never_index)\" > {}; python3 apply.py'",
         seen.display()
@@ -4164,6 +4178,7 @@ fn project_tools_keep_their_logs_and_registry_inside_the_run() {
 #[test]
 fn the_full_output_of_every_command_can_be_kept() {
     let kept = std::env::temp_dir().join(format!("migate-kept-{}", std::process::id()));
+    let _gone = Gone(kept.clone());
     let config = SANDBOX_TOML.replace(
         "[sandbox]\n",
         &format!("[sandbox]\nkeep_output = \"{}\"\n", kept.display()),
@@ -4268,6 +4283,7 @@ ALTER TABLE users_new RENAME TO users;";
 fn raw_sha256(bytes: &[u8]) -> String {
     let path =
         std::env::temp_dir().join(format!("migate-sha-{}-{}", std::process::id(), bytes.len()));
+    let _gone = Gone(path.clone());
     fs::write(&path, bytes).unwrap();
     let out = Command::new("python3")
         .args([
@@ -4430,6 +4446,7 @@ fn a_tools_folder_is_never_searched_for_migrations() {
 #[test]
 fn a_language_managers_variables_reach_the_sandbox_and_others_do_not() {
     let seen = std::env::temp_dir().join(format!("migate-pass-seen-{}", std::process::id()));
+    let _gone = Gone(seen.clone());
     let probe = format!(
         "migrate = 'printf \"%s|%s\" \"$GEM_HOME\" \"$UNLISTED_SETTING\" > {}; python3 apply.py'",
         seen.display()
@@ -4450,6 +4467,7 @@ fn a_language_managers_variables_reach_the_sandbox_and_others_do_not() {
 fn runs_live_in_one_shared_folder_the_way_tmp_is_shared() {
     use std::os::unix::fs::PermissionsExt;
     let own_tmp = std::env::temp_dir().join(format!("migate-layout-test-{}", std::process::id()));
+    let _gone = Gone(own_tmp.clone());
     fs::create_dir_all(&own_tmp).unwrap();
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
     let (code, out, err) = sandbox_check(&r, &[("TMPDIR", &*own_tmp.to_string_lossy())]);
@@ -4473,6 +4491,7 @@ fn runs_live_in_one_shared_folder_the_way_tmp_is_shared() {
 #[test]
 fn a_symbolic_link_in_place_of_the_runs_folder_is_refused() {
     let own_tmp = std::env::temp_dir().join(format!("migate-link-test-{}", std::process::id()));
+    let _gone = Gone(own_tmp.clone());
     let elsewhere = own_tmp.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, own_tmp.join("migate")).unwrap();
