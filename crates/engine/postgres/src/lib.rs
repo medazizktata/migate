@@ -817,23 +817,27 @@ fn privileges_query() -> String {
     let table_not_ext = NOT_EXTENSION.replace("{oid}", "c.oid");
     format!(
         "with x as ( \
-         select 'table' as kind, n.nspname || '.' || c.relname as object, a.grantee, a.privilege_type as privilege \
+         select 'table' as kind, n.nspname || '.' || c.relname as object, a.grantee, a.privilege_type as privilege, \
+         a.is_grantable as grantable \
          from pg_class c join pg_namespace n on n.oid = c.relnamespace, \
          aclexplode(coalesce(c.relacl, acldefault((case c.relkind when 'S' then 's' else 'r' end)::\"char\", c.relowner))) a \
          where c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and {USER_SCHEMA} and {table_not_ext} \
-         union all select 'column', n.nspname || '.' || c.relname || '.' || t.attname, a.grantee, a.privilege_type \
+         union all select 'column', n.nspname || '.' || c.relname || '.' || t.attname, a.grantee, a.privilege_type, \
+         a.is_grantable \
          from pg_attribute t join pg_class c on c.oid = t.attrelid join pg_namespace n on n.oid = c.relnamespace, \
          aclexplode(t.attacl) a where t.attacl is not null and t.attnum > 0 and not t.attisdropped and {USER_SCHEMA} \
          and {table_not_ext} \
          union all select 'routine', n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) \
-         || ')', a.grantee, a.privilege_type \
+         || ')', a.grantee, a.privilege_type, a.is_grantable \
          from pg_proc p join pg_namespace n on n.oid = p.pronamespace, \
          aclexplode(coalesce(p.proacl, acldefault('f'::\"char\", p.proowner))) a where {USER_SCHEMA} and {not_ext} \
-         union all select 'schema', n.nspname, a.grantee, a.privilege_type \
+         union all select 'schema', n.nspname, a.grantee, a.privilege_type, a.is_grantable \
          from pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n'::\"char\", n.nspowner))) a where {USER_SCHEMA} \
-         ) select x.kind, x.object, coalesce(r.rolname, 'PUBLIC') as grantee, x.privilege \
+         ) select x.kind, x.object, coalesce(r.rolname, 'PUBLIC') as grantee, v.privilege \
          from x left join pg_roles r on x.grantee <> 0 and pg_has_role(r.oid, x.grantee, 'USAGE') \
-         where x.grantee = 0 or (r.oid is not null and not r.rolsuper) \
+         cross join lateral (values (x.privilege), (case when x.grantable then x.privilege || ' WITH GRANT OPTION' end)) \
+         v(privilege) \
+         where v.privilege is not null and (x.grantee = 0 or (r.oid is not null and not r.rolsuper)) \
          union select distinct kind, object, '', '' from x where kind <> 'column'"
     )
 }

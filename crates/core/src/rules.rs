@@ -128,7 +128,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG211",
         name: "privilege-revoked",
-        description: "A role lost a privilege on an object that is still there (REVOKE, or a table created again without its grants). The version still serving traffic fails there if it connects as that role. A warning when PUBLIC loses one that named roles still hold: narrowing it to the app's own role is common. Grant first, then revoke in a later release.",
+        description: "A role lost a privilege on an object that is still there (REVOKE, or a table created again without its grants). The version still serving traffic fails there if it connects as that role. A warning when PUBLIC loses one that named roles still hold: narrowing it to the app's own role is common. A warning, too, when a role keeps a privilege but loses its grant option: only a version that grants it on fails. Grant first, then revoke in a later release.",
         axes: "B",
     },
     Rule {

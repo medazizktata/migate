@@ -16,11 +16,14 @@ pub struct Privilege {
     /// Empty, with an empty `privilege`, on the one row an engine lists per object (columns aside) to say it exists:
     /// an object only superusers hold rights on has no other row.
     pub grantee: String,
-    /// `SELECT`, `INSERT`, `EXECUTE` and the like.
+    /// `SELECT`, `INSERT`, `EXECUTE` and the like; a role that may grant one on to others also holds it with
+    /// [`GRANT_OPTION`] appended, as a row of its own.
     pub privilege: String,
 }
 
 pub const PUBLIC: &str = "PUBLIC";
+
+pub const GRANT_OPTION: &str = " WITH GRANT OPTION";
 
 /// One finding per privilege held before the migrations and not after, on an object that still exists (`columns`:
 /// every `namespace.table.column` after; a dropped object is reported by the schema diff). A role keeps a privilege
@@ -47,9 +50,18 @@ pub fn lost(
             .map(|a| a.grantee.as_str())
             .collect()
     };
-    before
-        .difference(after)
+    let gone: BTreeSet<&Privilege> = before.difference(after).collect();
+    gone.iter()
+        .copied()
         .filter(|p| exists(p))
+        // A role that loses the privilege loses its grant option with it: one finding.
+        .filter(|p| {
+            !p.privilege.strip_suffix(GRANT_OPTION).is_some_and(|plain| {
+                gone.iter().any(|q| {
+                    q.kind == p.kind && q.object == p.object && q.grantee == p.grantee && q.privilege == plain
+                })
+            })
+        })
         .filter_map(|p| {
             let now = holders(p);
             if now.contains(&PUBLIC) {
@@ -67,6 +79,19 @@ pub fn lost(
             } else {
                 (Severity::Error, p.grantee.clone())
             };
+            if let Some(plain) = p.privilege.strip_suffix(GRANT_OPTION) {
+                // Only a version that grants the privilege on needs this; an app's own role seldom does.
+                return Some(Finding::new(
+                    "MG211",
+                    Severity::Warning,
+                    p.object.clone(),
+                    format!(
+                        "{who} loses the grant option on {plain} on this {}: the base version fails there if it grants \
+                         {plain} to another role",
+                        p.kind
+                    ),
+                ));
+            }
             Some(Finding::new(
                 "MG211",
                 severity,
@@ -120,6 +145,40 @@ mod tests {
                 "public.posts",
                 "authenticated loses INSERT on this table: the base version fails there if it connects as such a role"
             )]
+        );
+    }
+
+    #[test]
+    fn losing_only_the_grant_option_is_a_warning() {
+        let select = p("table", "public.posts", "admin", "SELECT");
+        let option = p("table", "public.posts", "admin", "SELECT WITH GRANT OPTION");
+        let f = lost(
+            &set(&[select.clone(), option.clone()]),
+            &set(std::slice::from_ref(&select)),
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            found(&f),
+            [(
+                Severity::Warning,
+                "public.posts",
+                "admin loses the grant option on SELECT on this table: the base version fails there if it grants \
+                 SELECT to another role"
+            )]
+        );
+        // Losing the privilege itself is the one finding.
+        let other = p("table", "public.posts", "owner", "INSERT");
+        let f = lost(
+            &set(&[select, option, other.clone()]),
+            &set(&[other]),
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            found(&f)
+                .iter()
+                .map(|(s, _, m)| (*s, m.split(':').next().unwrap_or_default()))
+                .collect::<Vec<_>>(),
+            [(Severity::Error, "admin loses SELECT on this table")]
         );
     }
 

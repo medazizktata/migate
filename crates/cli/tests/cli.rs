@@ -2055,6 +2055,32 @@ fn postgres_a_table_made_unlogged_is_mg215() {
 }
 
 #[test]
+fn postgres_a_lost_grant_option_is_an_mg211_warning() {
+    let first = "create role app;\ncreate table users (id serial primary key, email text not null, legacy text);\n\
+        grant select on users to app with grant option;";
+    let (code, out, err) = sandbox_check(
+        &pg_repo_from(first, "revoke grant option for select on users from app;"),
+        &[],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("warning")
+            && l.contains("MG211")
+            && l.contains("app loses the grant option on SELECT on this table")),
+        "{out}"
+    );
+    // Losing SELECT itself is the one finding, an error.
+    let (code, out, err) = sandbox_check(
+        &pg_repo_from(first, "revoke select on users from app;"),
+        &[],
+    );
+    assert_eq!(code, 2, "{out}{err}");
+    assert_eq!(out.matches("MG211").count(), 1, "{out}");
+    let (_, out, err) = sandbox_check(&pg_repo_from(first, "grant insert on users to app;"), &[]);
+    assert!(!out.contains("MG211"), "{out}{err}");
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\
