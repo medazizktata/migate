@@ -2111,6 +2111,40 @@ fn postgres_role_settings_and_default_privileges_are_named_as_not_checked() {
 }
 
 #[test]
+fn postgres_a_function_switched_to_security_invoker_is_mg505() {
+    let first = |security: &str| {
+        format!(
+            "create table users (id serial primary key, email text not null, legacy text);\n\
+             create function score(a int) returns int language sql security {security} as 'select a * 2';"
+        )
+    };
+    let (code, out, err) = sandbox_check(
+        &pg_repo_from(
+            &first("definer"),
+            "alter function score(int) security invoker;",
+        ),
+        &[],
+    );
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG505")
+            && l.contains("public.score(a integer)")
+            && l.contains("now SECURITY INVOKER")),
+        "{out}"
+    );
+    // The other way round it runs with more rights, not fewer.
+    let (_, out, err) = sandbox_check(
+        &pg_repo_from(
+            &first("invoker"),
+            "alter function score(int) security definer;",
+        ),
+        &[],
+    );
+    assert!(!out.contains("MG505"), "{out}{err}");
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\

@@ -602,14 +602,24 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
             Detail::Routine {
                 signature: was,
                 returns: gave,
+                security_definer: definer,
                 ..
             },
             Detail::Routine {
                 signature: now,
                 returns: gives,
+                security_definer: still,
                 ..
             },
         ) => {
+            if *definer && !still {
+                emit(
+                    "MG505",
+                    "now SECURITY INVOKER: it runs with the caller's privileges, not its owner's, so the running \
+                     app's calls fail where its role lacks what the owner had"
+                        .into(),
+                );
+            }
             if !gave.is_empty() && !gives.is_empty() && gave != gives {
                 emit(
                     "MG505",
@@ -893,6 +903,7 @@ mod tests {
                 Detail::Routine {
                     arguments: args.into(),
                     definition_sha256: body.into(),
+                    security_definer: false,
                     signature: String::new(),
                     returns: String::new(),
                 },
@@ -1317,6 +1328,7 @@ mod tests {
             detail: Detail::Routine {
                 arguments: "p_url text, p_n integer".into(),
                 definition_sha256: "a".into(),
+                security_definer: false,
                 signature: sig.into(),
                 returns: returns.into(),
             },
@@ -1364,6 +1376,7 @@ mod tests {
             detail: Detail::Routine {
                 arguments: String::new(),
                 definition_sha256: String::new(),
+                security_definer: false,
                 signature: sig.into(),
                 returns: returns.into(),
             },
@@ -1417,6 +1430,7 @@ mod tests {
             detail: Detail::Routine {
                 arguments: String::new(),
                 definition_sha256: String::new(),
+                security_definer: false,
                 signature: sig.into(),
                 returns: String::new(),
             },
@@ -1440,6 +1454,7 @@ mod tests {
             Detail::Routine {
                 arguments: String::new(),
                 definition_sha256: String::new(),
+                security_definer: false,
                 signature: String::new(),
                 returns: String::new(),
             },

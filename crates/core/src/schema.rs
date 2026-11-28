@@ -238,6 +238,9 @@ pub enum Detail {
         /// The result type, e.g. `jsonb`, `SETOF record`; empty for a procedure.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         returns: String,
+        /// PostgreSQL `SECURITY DEFINER`: runs with its owner's privileges, not the caller's.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        security_definer: bool,
     },
     Enum {
         values: Vec<String>,

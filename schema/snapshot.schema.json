@@ -514,6 +514,10 @@
               "description": "The result type, e.g. `jsonb`, `SETOF record`; empty for a procedure.",
               "type": "string"
             },
+            "security_definer": {
+              "description": "PostgreSQL `SECURITY DEFINER`: runs with its owner's privileges, not the caller's.",
+              "type": "boolean"
+            },
             "signature": {
               "description": "Every argument with its mode, name and default, e.g. `p_id integer, p_note text DEFAULT NULL::text`.",
               "type": "string"
