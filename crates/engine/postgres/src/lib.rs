@@ -442,25 +442,33 @@ impl engine::Database for Db<'_> {
     fn schema_sql(&self) -> Result<BTreeMap<String, String>, String> {
         Ok(BTreeMap::new())
     }
-    fn unreplicable(&self) -> Result<Vec<String>, String> {
+    fn replication(&self) -> Result<Vec<migate_core::engine::Replication>, String> {
         // DEFAULT identifies a row by the primary key, USING INDEX by that index: either one gone leaves none, as
         // NOTHING does. FULL needs no index. A partitioned table published by its root is judged by each partition's
         // own identity.
-        Ok(rows(
-            &self.0.bin,
-            &self.0.url,
-            "select distinct n.nspname || '.' || c.relname as tbl from pg_publication_tables t \
-             join pg_publication p on p.pubname = t.pubname cross join lateral \
+        let query = "with published as (select distinct pt.relid, p.pubname, p.pubupdate or p.pubdelete as changes \
+             from pg_publication_tables t join pg_publication p on p.pubname = t.pubname cross join lateral \
              (select (quote_ident(t.schemaname) || '.' || quote_ident(t.tablename))::regclass::oid as oid) r \
-             cross join lateral (select relid from pg_partition_tree(r.oid) where isleaf union select r.oid) pt \
-             join pg_class c on c.oid = pt.relid join pg_namespace n on n.oid = c.relnamespace \
-             where c.relkind = 'r' and (p.pubupdate or p.pubdelete) and c.relreplident <> 'f' \
+             cross join lateral (select relid from pg_partition_tree(r.oid) where isleaf union select r.oid) pt) \
+             select n.nspname || '.' || c.relname as tbl, c.relreplident = 'f' as full, \
+             array(select pubname from published u where u.relid = c.oid order by 1) as pubs, \
+             c.relreplident <> 'f' and exists (select 1 from published u where u.relid = c.oid and u.changes) \
              and not exists (select 1 from pg_index i where i.indrelid = c.oid \
-             and (i.indisreplident or (c.relreplident = 'd' and i.indisprimary)))",
-        )?
-        .iter()
-        .map(|r| s(r, "tbl").into())
-        .collect())
+             and (i.indisreplident or (c.relreplident = 'd' and i.indisprimary))) as refused \
+             from pg_class c join pg_namespace n on n.oid = c.relnamespace \
+             where c.relkind = 'r' and not exists (select 1 from pg_depend e where e.objid = c.oid and e.deptype = 'e') \
+             and ";
+        Ok(
+            rows(&self.0.bin, &self.0.url, &format!("{query}{USER_SCHEMA}"))?
+                .iter()
+                .map(|r| migate_core::engine::Replication {
+                    table: s(r, "tbl").into(),
+                    publications: names(r, "pubs"),
+                    full: r["full"].as_bool().unwrap_or_default(),
+                    refused: r["refused"].as_bool().unwrap_or_default(),
+                })
+                .collect(),
+        )
     }
     fn sequences_behind(&self) -> Result<Vec<migate_core::engine::SequenceBehind>, String> {
         // Sequences a column owns, by `OWNED BY` (serial) or as its identity, ascending, on an integer column.

@@ -1878,6 +1878,42 @@ fn postgres_a_published_table_left_without_replica_identity_is_mg213() {
 }
 
 #[test]
+fn postgres_a_table_its_subscribers_receive_less_of_is_mg214() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        alter table users replica identity full;\n\
+        create table events (id int primary key);\n\
+        create publication changes for table users, events;";
+    for (second, says) in [
+        (
+            "alter publication changes drop table users;",
+            "left publication changes: its subscribers stop receiving its changes",
+        ),
+        (
+            "alter table users replica identity default;",
+            "replica identity no longer FULL",
+        ),
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(
+            out.lines().any(|l| l.starts_with("warning")
+                && l.contains("MG214")
+                && l.contains("public.users")
+                && l.contains(says)),
+            "{second}: {out}"
+        );
+    }
+    // Added to a second publication, or dropped (which MG101 reports): no table still there is narrowed.
+    for second in [
+        "create publication more for table users;",
+        "drop table events;",
+    ] {
+        let (_, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert!(!out.contains("MG214"), "{second}: {out}{err}");
+    }
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\

@@ -144,6 +144,12 @@ pub const RULES: &[Rule] = &[
         axes: "B",
     },
     Rule {
+        id: "MG214",
+        name: "publication-narrowed",
+        description: "A table that stays left a publication, or its replica identity is no longer FULL. The app is unaffected, but what logical replication delivers shrinks: the publication's subscribers stop receiving the table's changes, or change-data capture gets only the key of an updated or deleted row's old version. A warning: either is often deliberate.",
+        axes: "",
+    },
+    Rule {
         id: "MG203",
         name: "add-required-column-without-default",
         description: "A NOT NULL column without a default was added. Inserts from the running app, which does not know the column, fail; on a table with rows the migration itself can fail.",

@@ -38,6 +38,20 @@ pub struct SequenceBehind {
     pub max: i64,
 }
 
+/// A table's place in logical replication: what its subscribers receive, and whether the engine lets it change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replication {
+    /// `namespace.table`.
+    pub table: String,
+    /// The publications that publish it, sorted.
+    pub publications: Vec<String>,
+    /// `REPLICA IDENTITY FULL`: a subscriber gets every column of an updated or deleted row's old version.
+    pub full: bool,
+    /// In a publication of updates or deletes with no replica identity: the engine refuses each UPDATE and DELETE on
+    /// it (MG213).
+    pub refused: bool,
+}
+
 /// What re-writing the rows a table holds, each unchanged and under its own id, shows about one of its triggers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TriggerProbe {
@@ -78,10 +92,8 @@ pub trait Database {
     /// Every ascending sequence a column owns whose next value is at or below that column's largest value. Empty for
     /// an engine without sequences.
     fn sequences_behind(&self) -> Result<Vec<SequenceBehind>, String>;
-    /// Every table, `namespace.table`, in a publication that publishes updates or deletes without a replica identity
-    /// to publish them by: the engine refuses each UPDATE and DELETE on it (MG213). Empty for an engine without
-    /// publications.
-    fn unreplicable(&self) -> Result<Vec<String>, String>;
+    /// Every table's place in logical replication. Empty for an engine without publications.
+    fn replication(&self) -> Result<Vec<Replication>, String>;
     /// Each table's storage identity, `namespace.table` -> a token that changes when the table is dropped and created
     /// again (a rebuild, copy-and-swap) but not when it is altered. Empty for an engine where a rebuild cannot delete a
     /// child's rows on its own (PostgreSQL refuses to drop a referenced table without dropping the reference, which

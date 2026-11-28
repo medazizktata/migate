@@ -906,7 +906,7 @@ impl engine::Database for File {
     fn sequences_behind(&self) -> Result<Vec<engine::SequenceBehind>, String> {
         Ok(Vec::new())
     }
-    fn unreplicable(&self) -> Result<Vec<String>, String> {
+    fn replication(&self) -> Result<Vec<engine::Replication>, String> {
         Ok(Vec::new())
     }
     fn probe_trigger(&self, table: &str, trigger: &str) -> Result<engine::TriggerProbe, String> {

@@ -110,7 +110,8 @@ On PostgreSQL, a sequence the migrations set at or below the largest value its c
 is an error (MG604), when the sandbox's database holds rows there.
 A table left in a publication of updates or deletes with no replica identity (`REPLICA IDENTITY NOTHING`, its
 primary key dropped, or a table without one added) is an error too (MG213): PostgreSQL refuses every `UPDATE` and
-`DELETE` on it.
+`DELETE` on it; a partitioned table published by its root is judged by each partition's identity. A table that leaves
+a publication, or whose replica identity is no longer `FULL`, is a warning (MG214): its subscribers receive less.
 
 An intended breaking change (the contract step of expand/contract) is accepted by a comment in the new migration, naming
 one rule and one object, with a reason:
