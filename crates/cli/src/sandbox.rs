@@ -705,87 +705,21 @@ pub fn run(
         &values_after,
     ));
 
-    // "It can rewrite the table": not when the table and its indexes kept their files. Except timestamp to timestamptz,
-    // which is in place only in a UTC session: the sandbox's zone is the machine's unless `settings` gives production's
-    // or the migration sets its own. Only the rewrite: a new collation still changes how values sort and compare, and
-    // an existing column made an identity or losing its expression still changes what the running app's writes do.
-    let storage_after = db.table_storage()?;
-    // A table, or an index on it, there before and after whose files were replaced. A new index is not a rewrite.
-    fn files(s: &str) -> BTreeMap<&str, &str> {
-        s.split(',').filter_map(|e| e.split_once('=')).collect()
-    }
-    let rewritten: BTreeSet<&String> = storage_before
-        .iter()
-        .filter(|(table, was)| {
-            storage_after.get(*table).is_some_and(|now| {
-                let now = files(now);
-                files(was)
-                    .iter()
-                    .any(|(rel, file)| now.get(rel).is_some_and(|f| f != file))
-            })
-        })
-        .map(|(table, _)| table)
-        .collect();
-    let column = |snap: &Snapshot, label: &str| {
-        snap.objects()
+    let zone_given = cfg
+        .settings
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("timezone"))
+        || added
             .iter()
-            .find(|o| {
-                o.kind() == Kind::Column
-                    && label
-                        == format!(
-                            "{}.{}.{}",
-                            o.namespace,
-                            o.parent.as_deref().unwrap_or_default(),
-                            o.name
-                        )
-            })
-            .and_then(|o| match &o.detail {
-                Detail::Column(c) => Some(c.data_type.raw.clone()),
-                _ => None,
-            })
-    };
-    for f in findings
-        .iter_mut()
-        .filter(|f| matches!(f.rule, "MG206" | "MG208") && f.severity == Severity::Warning)
-        .filter(|f| !(f.rule == "MG206" && f.message.starts_with("collation")))
-        .filter(|f| !(f.rule == "MG208" && column(&before, &f.object).is_some()))
-    {
-        let table = f.object.rsplit_once('.').map_or("", |(t, _)| t);
-        let zoned = column(&before, &f.object)
-            .is_some_and(|t| t.starts_with("timestamp") && !t.contains("with time zone"))
-            && column(&after, &f.object).is_some_and(|t| t.contains("with time zone"));
-        let declared = cfg
-            .settings
-            .keys()
-            .any(|k| k.eq_ignore_ascii_case("timezone"))
-            || added
-                .iter()
-                .any(|(p, sql)| p.ends_with(".sql") && migate_core::emptied::sets_time_zone(sql));
-        if (!zoned || declared)
-            && storage_before.contains_key(table)
-            && storage_after.contains_key(table)
-            && !rewritten.iter().any(|t| *t == table)
-        {
-            f.severity = Severity::Note;
-            f.message.push_str("; the table and its indexes kept their storage in the sandbox: changed in place, no rewrite");
-        }
-    }
-    for table in rewritten {
-        let explained = findings.iter().any(|f| {
-            matches!(f.rule, "MG206" | "MG208" | "MG107")
-                && (f.object == *table || f.object.starts_with(&format!("{table}.")))
-        });
-        if !explained {
-            findings.push(Finding::new(
-                "MG412",
-                Severity::Warning,
-                table,
-                "rewritten in the sandbox: its files or an index's were replaced (VACUUM FULL, CLUSTER, a volatile \
-                 default, SET TABLESPACE), and production's copy blocks the app's writes for as long as its rows take \
-                 to copy",
-            ));
-        }
-    }
+            .any(|(p, sql)| p.ends_with(".sql") && migate_core::emptied::sets_time_zone(sql));
+    migate_core::rewrite::judge(
+        &mut findings,
+        &storage_before,
+        &db.table_storage()?,
+        &before,
+        &after,
+        zone_given,
+    );
     match (&cfg.test, migrated) {
         (Some(test), true) => {
             let recorded = db.count_rows(history)?;

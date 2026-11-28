@@ -15,6 +15,7 @@ pub mod lock;
 pub mod order;
 pub mod privilege;
 pub mod replication;
+pub mod rewrite;
 pub mod rows;
 pub mod rules;
 pub mod schema;
