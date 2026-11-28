@@ -770,7 +770,8 @@ pub fn run(
 
     // "It can rewrite the table": not when the table and its indexes kept their files. Except timestamp to timestamptz,
     // which is in place only in a UTC session: the sandbox's zone is the machine's unless `settings` gives production's
-    // or the migration sets its own.
+    // or the migration sets its own. Only the rewrite: a new collation still changes how values sort and compare, and
+    // an existing column made an identity or losing its expression still changes what the running app's writes do.
     let storage_after = db.table_storage()?;
     // A table, or an index on it, there before and after whose files were replaced. A new index is not a rewrite.
     fn files(s: &str) -> BTreeMap<&str, &str> {
@@ -809,6 +810,8 @@ pub fn run(
     for f in findings
         .iter_mut()
         .filter(|f| matches!(f.rule, "MG206" | "MG208") && f.severity == Severity::Warning)
+        .filter(|f| !(f.rule == "MG206" && f.message.starts_with("collation")))
+        .filter(|f| !(f.rule == "MG208" && column(&before, &f.object).is_some()))
     {
         let table = f.object.rsplit_once('.').map_or("", |(t, _)| t);
         let zoned = column(&before, &f.object)

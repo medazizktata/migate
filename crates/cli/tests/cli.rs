@@ -1979,8 +1979,10 @@ fn postgres_a_type_change_the_table_kept_its_storage_through_is_a_note() {
         mg206("alter table users alter column legacy type text;"),
         ["note"]
     );
-    // A rewrite, an index rebuilt for a new collation, and a change that rewrites outside a UTC session.
+    // A rewrite, an index rebuilt for a new collation, and a change that rewrites outside a UTC session. A new
+    // collation changes how values sort and compare even where nothing is rebuilt.
     for second in [
+        "alter table users alter column legacy type varchar(20) collate \"C\";",
         "alter table users alter column id type bigint;",
         "alter table users alter column email type text collate \"C\";",
         "alter table users alter column at type timestamptz;",
@@ -2005,6 +2007,25 @@ fn postgres_a_type_change_the_table_kept_its_storage_through_is_a_note() {
             out.lines()
                 .any(|l| l.starts_with(says) && l.contains("MG206")),
             "{zone}: {out}"
+        );
+    }
+}
+
+#[test]
+fn postgres_an_existing_columns_identity_or_generation_changed_stays_an_mg208_warning() {
+    // Kept in place, but the running app's writes behave differently: explicit ids refused, a value no longer computed.
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create table items (n int not null, name text, shout text generated always as (upper(name)) stored);";
+    for second in [
+        "alter table items alter column n add generated always as identity;",
+        "alter table items alter column shout drop expression;",
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with("warning") && l.contains("MG208")),
+            "{second}: {out}"
         );
     }
 }
