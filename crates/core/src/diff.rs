@@ -418,6 +418,10 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
                 (Some(x), Some(y)) if x != y => {
                     emit("MG209", format!("default changed from {x} to {y}"))
                 }
+                // The running app's inserts that leave the column out stored NULL, and now store this.
+                (None, Some(y)) if a.nullable => {
+                    emit("MG209", format!("default {y} added where it was NULL"))
+                }
                 _ => {}
             }
             if a.generated != b.generated || a.identity != b.identity {
@@ -1080,6 +1084,18 @@ mod tests {
                 good: with(b(), on_t("t_a", index(false, &["a"]))),
             },
         ]
+    }
+
+    #[test]
+    fn a_first_default_is_a_change_where_the_running_app_got_null() {
+        let at = |nullable, default| {
+            let mut v = base_objects();
+            v.pop();
+            with(v, column("a", 1, text(), nullable, default))
+        };
+        assert!(rules_between(at(true, None), at(true, Some("'y'"))).contains(&"MG209"));
+        // NOT NULL with no default: an insert leaving it out already failed, so no row of the running app's changes.
+        assert!(!rules_between(at(false, None), at(false, Some("'y'"))).contains(&"MG209"));
     }
 
     #[test]

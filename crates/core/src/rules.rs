@@ -176,7 +176,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG209",
         name: "change-default",
-        description: "A column's default changed. The running app, and anything with a cached schema, may rely on the old value.",
+        description: "A column's default changed, or a nullable column gained one. The running app, and anything with a cached schema, may rely on the old value.",
         axes: "B",
     },
     Rule {
