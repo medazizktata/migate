@@ -1853,6 +1853,28 @@ fn postgres_a_published_table_left_without_replica_identity_is_mg213() {
         assert_eq!(code, 0, "{second}: {out}{err}");
         assert!(!out.contains("MG213"), "{second}: {out}");
     }
+    // Published by its root, a partitioned table is judged by each partition's identity, not the root's.
+    let partitioned = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create table m (id int, v text) partition by range (id);\n\
+        create table m1 partition of m for values from (0) to (100);\n\
+        alter table m1 replica identity full;\n";
+    let by_root = "create publication roots for table m with (publish_via_partition_root = true);";
+    let (code, out, err) = sandbox_check(
+        &pg_repo_from(
+            &format!("{partitioned}{by_root}"),
+            "create table m2 partition of m for values from (100) to (200);",
+        ),
+        &[],
+    );
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("error") && l.contains("MG213") && l.contains("public.m2")),
+        "{out}"
+    );
+    let (code, out, err) = sandbox_check(&pg_repo_from(partitioned, by_root), &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG213"), "{out}");
 }
 
 #[test]

@@ -444,14 +444,17 @@ impl engine::Database for Db<'_> {
     }
     fn unreplicable(&self) -> Result<Vec<String>, String> {
         // DEFAULT identifies a row by the primary key, USING INDEX by that index: either one gone leaves none, as
-        // NOTHING does. FULL needs no index.
+        // NOTHING does. FULL needs no index. A partitioned table published by its root is judged by each partition's
+        // own identity.
         Ok(rows(
             &self.0.bin,
             &self.0.url,
-            "select distinct t.schemaname || '.' || t.tablename as tbl from pg_publication_tables t \
-             join pg_publication p on p.pubname = t.pubname \
-             join pg_class c on c.oid = (quote_ident(t.schemaname) || '.' || quote_ident(t.tablename))::regclass \
-             where (p.pubupdate or p.pubdelete) and c.relreplident <> 'f' \
+            "select distinct n.nspname || '.' || c.relname as tbl from pg_publication_tables t \
+             join pg_publication p on p.pubname = t.pubname cross join lateral \
+             (select (quote_ident(t.schemaname) || '.' || quote_ident(t.tablename))::regclass::oid as oid) r \
+             cross join lateral (select relid from pg_partition_tree(r.oid) where isleaf union select r.oid) pt \
+             join pg_class c on c.oid = pt.relid join pg_namespace n on n.oid = c.relnamespace \
+             where c.relkind = 'r' and (p.pubupdate or p.pubdelete) and c.relreplident <> 'f' \
              and not exists (select 1 from pg_index i where i.indrelid = c.oid \
              and (i.indisreplident or (c.relreplident = 'd' and i.indisprimary)))",
         )?
