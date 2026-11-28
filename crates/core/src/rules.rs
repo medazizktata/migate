@@ -92,7 +92,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG101",
         name: "drop-table",
-        description: "A table was dropped. The running app still reads and writes it, and its rows are gone.",
+        description: "A table was dropped. The running app still reads and writes it, and its rows are gone. A note when it was renamed and a view under its old name selects all its columns unchanged from the new table, which PostgreSQL reads and writes through; the sandbox then counts the rows through the view (MG105).",
         axes: "BD",
     },
     Rule {

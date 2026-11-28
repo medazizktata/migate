@@ -1914,6 +1914,44 @@ fn postgres_a_table_its_subscribers_receive_less_of_is_mg214() {
 }
 
 #[test]
+fn postgres_a_table_renamed_behind_a_view_under_its_old_name_passes() {
+    // The base version's test inserts into and reads users: through the view now.
+    let (code, out, err) = sandbox_check(
+        &pg_repo(
+            "alter table users rename to accounts;\ncreate view users as select * from accounts;",
+        ),
+        &[],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("note")
+            && l.contains("MG101")
+            && l.contains("renamed to accounts")),
+        "{out}"
+    );
+    // Dropped and created again with the same columns: the same shape, but the rows are gone.
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create table notes (id int primary key, body text);\n\
+        insert into notes values (1, 'a'), (2, 'b');";
+    let (code, out, err) = sandbox_check(
+        &pg_repo_from(
+            first,
+            "drop table notes;\ncreate table pages (id int primary key, body text);\n\
+             create view notes as select * from pages;",
+        ),
+        &[],
+    );
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG105")
+            && l.contains("public.notes")
+            && l.contains("2 rows before the migrations, 0 after")),
+        "{out}"
+    );
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\

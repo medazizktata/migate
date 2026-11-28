@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::rules::rule;
-use crate::schema::{DataType, Detail, Kind, Object, Snapshot, TypeFamily};
+use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily};
 use crate::{Finding, Severity};
 
 /// Every rule [`classify`] can emit.
@@ -187,6 +187,18 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
                     .push_str(" on a column this change adds, empty in every existing row");
             }
         }
+        if let Change::Dropped(o) = change
+            && let Some(now) = view_shim(o, changes)
+        {
+            for f in &mut out[start..] {
+                f.severity = Severity::Note;
+                f.message.push_str(&format!(
+                    "; renamed to {}, and a view under the old name selects all its columns unchanged, which the \
+                     running app reads and writes through",
+                    now.name
+                ));
+            }
+        }
         if let Change::Added(o) = change
             && let Some(was) = enforced_before(o, changes)
         {
@@ -213,6 +225,93 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
         }
     }
     out
+}
+
+/// The table `dropped` was renamed to, when a view under its old name stands in for it: the same change adds a table
+/// with exactly its columns and a view, named as it was, whose definition (as PostgreSQL renders it) is a bare
+/// `SELECT` of those columns in order from that table. PostgreSQL inserts, updates and deletes through such a view;
+/// SQLite keeps the view's `CREATE VIEW` text and cannot write through one, so it never matches. Whether the rows came
+/// along is the sandbox's to count (MG105).
+fn view_shim<'a>(dropped: &Object, changes: &[Change<'a>]) -> Option<&'a Object> {
+    if !matches!(dropped.detail, Detail::Table { .. }) {
+        return None;
+    }
+    let columns = |of: &str, dropped_side: bool| {
+        let mut cols: Vec<(&str, &Column)> = changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Dropped(o) if dropped_side => Some(*o),
+                Change::Added(o) if !dropped_side => Some(*o),
+                _ => None,
+            })
+            .filter_map(|o| match &o.detail {
+                Detail::Column(col)
+                    if o.namespace == dropped.namespace && o.parent.as_deref() == Some(of) =>
+                {
+                    Some((o.name.as_str(), col))
+                }
+                _ => None,
+            })
+            .collect();
+        cols.sort_by_key(|(_, col)| col.ordinal);
+        cols
+    };
+    let old = columns(&dropped.name, true);
+    let (namespace, table, selected) = changes.iter().find_map(|c| match c {
+        Change::Added(v) if v.namespace == dropped.namespace && v.name == dropped.name => {
+            match &v.detail {
+                Detail::View {
+                    definition,
+                    materialized: false,
+                } => bare_select(definition),
+                _ => None,
+            }
+        }
+        _ => None,
+    })?;
+    if namespace.is_some_and(|n| n != dropped.namespace)
+        || old.is_empty()
+        || columns(&table, false) != old
+        || selected != old.iter().map(|(n, _)| n.to_string()).collect::<Vec<_>>()
+    {
+        return None;
+    }
+    changes.iter().find_map(|c| match c {
+        Change::Added(t)
+            if t.namespace == dropped.namespace
+                && t.name == table
+                && matches!(t.detail, Detail::Table { .. }) =>
+        {
+            Some(*t)
+        }
+        _ => None,
+    })
+}
+
+/// `SELECT a, b FROM [ns.]t` as PostgreSQL renders a view (15 writes `t.a`, 19 `a`): the namespace if named, the
+/// table, the column names. `None` for anything more (an alias, an expression, a `WHERE`, a join).
+fn bare_select(definition: &str) -> Option<(Option<String>, String, Vec<String>)> {
+    // Anything but a plain name (an alias, a cast, a WHERE) is left as text, which no column or table name equals.
+    fn ident(s: &str) -> String {
+        match s.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            Some(inner) => inner.replace("\"\"", "\""),
+            None => s.to_string(),
+        }
+    }
+    let text = definition.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (list, from) = text
+        .trim_end_matches(';')
+        .strip_prefix("SELECT ")?
+        .rsplit_once(" FROM ")?;
+    let (namespace, table) = match from.split_once('.') {
+        Some((n, t)) => (Some(ident(n)), t),
+        None => (None, from),
+    };
+    let names = list
+        .split(", ")
+        .map(|item| ident(item.strip_prefix(&format!("{table}.")).unwrap_or(item)))
+        .collect();
+    Some((namespace, ident(table), names))
 }
 
 /// A unique key or index the same change dropped from the same table that made `added`'s columns unique already: a
@@ -1351,6 +1450,70 @@ mod tests {
         assert!(narrows(&d(10, 2), &d(10, 4)), "fewer integer digits");
         assert!(narrows(&d(10, 4), &d(10, 2)), "fewer decimals");
         assert!(!narrows(&d(10, 2), &d(12, 2)));
+    }
+
+    #[test]
+    fn a_table_renamed_behind_a_view_under_its_old_name_is_a_note() {
+        let renamed = |definition: &str, materialized: bool| {
+            let mut head: Vec<Object> = base_objects()
+                .into_iter()
+                .map(|mut o| {
+                    if o.parent.as_deref() == Some("t") {
+                        o.parent = Some("u".into());
+                    } else if o.name == "t" {
+                        o.name = "u".into();
+                    }
+                    o
+                })
+                .collect();
+            head.push(top(
+                "t",
+                Detail::View {
+                    definition: definition.into(),
+                    materialized,
+                },
+            ));
+            head
+        };
+        let mg101 = |head: Vec<Object>| {
+            let (b, h) = (snap(base_objects()), snap(head));
+            classify(&diff(&b, &h))
+                .into_iter()
+                .filter(|f| f.rule == "MG101")
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
+        };
+        // PostgreSQL 19's rendering, then 15's.
+        for def in [
+            " SELECT id,\n    a\n   FROM u;",
+            " SELECT u.id,\n    u.a\n   FROM main.u;",
+        ] {
+            assert_eq!(mg101(renamed(def, false)), [Severity::Note], "{def}");
+        }
+        for (def, materialized) in [
+            (" SELECT id,\n    a AS b\n   FROM u;", false),
+            (" SELECT id,\n    a\n   FROM u\n  WHERE id > 0;", false),
+            (" SELECT id\n   FROM u;", false),
+            (" SELECT id,\n    a\n   FROM u;", true),
+            // SQLite keeps the statement, and cannot write through a view.
+            ("CREATE VIEW t AS SELECT id, a FROM u", false),
+        ] {
+            assert_eq!(
+                mg101(renamed(def, materialized)),
+                [Severity::Error],
+                "{def}"
+            );
+        }
+        // The new table's columns differ: not the same table under a new name.
+        let mut head = renamed(" SELECT id,\n    a\n   FROM u;", false);
+        for o in &mut head {
+            if let (Some("u"), Detail::Column(c)) = (o.parent.as_deref(), &mut o.detail)
+                && o.name == "a"
+            {
+                c.nullable = false;
+            }
+        }
+        assert_eq!(mg101(head), [Severity::Error]);
     }
 
     #[test]

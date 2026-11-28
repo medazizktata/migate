@@ -728,7 +728,17 @@ pub fn run(
         ));
     }
     let mut lost_rows = BTreeSet::new();
-    for (table, now) in project_keys(db.row_counts()?) {
+    let mut rows_after = project_keys(db.row_counts()?);
+    // A table a view now stands in for (renamed behind it, MG101): its rows are what the running app reads through it.
+    for v in after.objects().iter().filter(|o| o.kind() == Kind::View) {
+        let name = format!("{}.{}", v.namespace, v.name);
+        if rows_before.contains_key(&name) && !rows_after.contains_key(&name) {
+            let quoted = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+            let sql = format!("select 1 from {}.{}", quoted(&v.namespace), quoted(&v.name));
+            rows_after.insert(name, db.count_rows(&sql)? as u64);
+        }
+    }
+    for (table, now) in rows_after {
         if let Some(&was) = rows_before.get(&table)
             && now < was
         {
