@@ -651,20 +651,10 @@ pub fn run(
         &db.privileges()?,
         &columns_after,
     ));
-    for b in db.sequences_behind()? {
-        if !behind_before.iter().any(|was| was.sequence == b.sequence) {
-            findings.push(Finding::new(
-                "MG604",
-                Severity::Error,
-                b.sequence,
-                format!(
-                    "next value {}, but {} already holds up to {}: the running app's inserts collide with existing \
-                     keys",
-                    b.next, b.column, b.max
-                ),
-            ));
-        }
-    }
+    findings.extend(migate_core::sequence::behind(
+        &behind_before,
+        &db.sequences_behind()?,
+    ));
     findings.extend(migate_core::replication::changed(
         &replication_before,
         &db.replication()?,
@@ -698,7 +688,6 @@ pub fn run(
             format!("{what}; migate's schema model does not cover it, {judged}"),
         ));
     }
-    let mut lost_rows = BTreeSet::new();
     let mut rows_after = project_keys(db.row_counts()?);
     // A table a view now stands in for (renamed behind it, MG101): its rows are what the running app reads through it.
     for v in after.objects().iter().filter(|o| o.kind() == Kind::View) {
@@ -709,34 +698,12 @@ pub fn run(
             rows_after.insert(name, db.count_rows(&sql)? as u64);
         }
     }
-    for (table, now) in rows_after {
-        if let Some(&was) = rows_before.get(&table)
-            && now < was
-        {
-            findings.push(Finding::new(
-                "MG105",
-                Severity::Error,
-                table.clone(),
-                format!("{was} rows before the migrations, {now} after"),
-            ));
-            lost_rows.insert(table);
-        }
-    }
-    // Values a migration blanked without losing a row; a table that lost rows is already reported.
-    for (column, &now) in &values_after {
-        let table = column.rsplit_once('.').map_or(column.as_str(), |(t, _)| t);
-        if let Some(&was) = values_before.get(column)
-            && now < was
-            && !lost_rows.contains(table)
-        {
-            findings.push(Finding::new(
-                "MG106",
-                Severity::Error,
-                column.clone(),
-                format!("{was} values before the migrations, {now} after"),
-            ));
-        }
-    }
+    findings.extend(migate_core::rows::lost(
+        &rows_before,
+        &rows_after,
+        &values_before,
+        &values_after,
+    ));
 
     // "It can rewrite the table": not when the table and its indexes kept their files. Except timestamp to timestamptz,
     // which is in place only in a UTC session: the sandbox's zone is the machine's unless `settings` gives production's
