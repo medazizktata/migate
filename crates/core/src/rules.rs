@@ -206,7 +206,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG302",
         name: "add-unique",
-        description: "A UNIQUE constraint or unique index was added or changed. Writes from the running app may collide, and existing rows may already.",
+        description: "A UNIQUE constraint or unique index was added or changed. Writes from the running app may collide, and existing rows may already. A note when a whole-table unique key the same change dropped already covered some of its columns (ADD CONSTRAINT ... UNIQUE USING INDEX).",
         axes: "BLF",
     },
     Rule {

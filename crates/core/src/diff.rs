@@ -187,6 +187,17 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
                     .push_str(" on a column this change adds, empty in every existing row");
             }
         }
+        if let Change::Added(o) = change
+            && let Some(was) = enforced_before(o, changes)
+        {
+            for f in &mut out[start..] {
+                f.severity = Severity::Note;
+                f.message.push_str(&format!(
+                    "; {} enforced it before, so existing rows and the running app already obey it",
+                    was.name
+                ));
+            }
+        }
         if let Change::Dropped(o) = change
             && let Some(by) = compatible_replacement(o, changes)
         {
@@ -202,6 +213,29 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
         }
     }
     out
+}
+
+/// A unique key or index the same change dropped from the same table that made `added`'s columns unique already: a
+/// whole-table one (no `WHERE`) on some of them. ADD CONSTRAINT ... UNIQUE USING INDEX shows up as exactly this pair.
+fn enforced_before<'a>(added: &Object, changes: &[Change<'a>]) -> Option<&'a Object> {
+    if !matches!(added.detail, Detail::Unique { .. } | Detail::Index(_)) {
+        return None;
+    }
+    let (cols, _) = constrained_columns(added)?;
+    changes.iter().find_map(|c| match c {
+        Change::Dropped(d)
+            if d.namespace == added.namespace
+                && d.parent == added.parent
+                && !matches!(&d.detail, Detail::ForeignKey(_))
+                && !matches!(&d.detail, Detail::Index(i) if i.predicate.is_some())
+                && constrained_columns(d).is_some_and(|(was, _)| {
+                    !was.is_empty() && was.iter().all(|c| cols.contains(c))
+                }) =>
+        {
+            Some(*d)
+        }
+        _ => None,
+    })
 }
 
 /// A routine added in the same change that the old version's calls to `dropped` still reach: the same name and
@@ -1317,6 +1351,78 @@ mod tests {
         assert!(narrows(&d(10, 2), &d(10, 4)), "fewer integer digits");
         assert!(narrows(&d(10, 4), &d(10, 2)), "fewer decimals");
         assert!(!narrows(&d(10, 2), &d(12, 2)));
+    }
+
+    #[test]
+    fn a_unique_key_the_base_already_enforced_is_a_note() {
+        let base = with(base_objects(), on_t("t_a_idx", index(true, &["a"])));
+        let unique = |cols: &[&str]| {
+            on_t(
+                "t_a_key",
+                Detail::Unique {
+                    columns: cols.iter().map(|c| (*c).into()).collect(),
+                    nulls_not_distinct: false,
+                },
+            )
+        };
+        let found = |head: Vec<Object>| {
+            let (b, h) = (snap(base.clone()), snap(head));
+            classify(&diff(&b, &h))
+                .into_iter()
+                .map(|f| (f.rule, f.severity))
+                .collect::<Vec<_>>()
+        };
+        let swapped = |o: Object| with(without(base.clone(), Kind::Index, "t_a_idx"), o);
+        // ADD CONSTRAINT ... UNIQUE USING INDEX: the index becomes the constraint's, rows and app already obey it.
+        assert_eq!(
+            found(swapped(unique(&["a"]))),
+            [("MG302", Severity::Note), ("MG402", Severity::Note)]
+        );
+        // Unique on (a) makes (a, id) unique too.
+        assert_eq!(
+            found(swapped(unique(&["a", "id"]))),
+            [("MG302", Severity::Note), ("MG402", Severity::Note)]
+        );
+        // Narrower than what was enforced: (id) alone may repeat.
+        let base_wide = with(base_objects(), on_t("t_a_idx", index(true, &["a", "id"])));
+        let (b, h) = (
+            snap(base_wide.clone()),
+            snap(with(
+                without(base_wide, Kind::Index, "t_a_idx"),
+                unique(&["id"]),
+            )),
+        );
+        assert!(
+            classify(&diff(&b, &h))
+                .iter()
+                .any(|f| f.rule == "MG302" && f.severity == Severity::Error)
+        );
+        // A partial index left rows outside its WHERE unchecked.
+        let partial = with(
+            base_objects(),
+            on_t(
+                "t_a_idx",
+                Detail::Index(Index {
+                    predicate: Some("id > 0".into()),
+                    ..match index(true, &["a"]) {
+                        Detail::Index(i) => i,
+                        _ => unreachable!(),
+                    }
+                }),
+            ),
+        );
+        let (b, h) = (
+            snap(partial.clone()),
+            snap(with(
+                without(partial, Kind::Index, "t_a_idx"),
+                unique(&["a"]),
+            )),
+        );
+        assert!(
+            classify(&diff(&b, &h))
+                .iter()
+                .any(|f| f.rule == "MG302" && f.severity == Severity::Error)
+        );
     }
 
     #[test]
