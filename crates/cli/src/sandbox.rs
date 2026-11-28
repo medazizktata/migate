@@ -772,6 +772,22 @@ pub fn run(
     // which is in place only in a UTC session: the sandbox's zone is the machine's unless `settings` gives production's
     // or the migration sets its own.
     let storage_after = db.table_storage()?;
+    // A table, or an index on it, there before and after whose files were replaced. A new index is not a rewrite.
+    fn files(s: &str) -> BTreeMap<&str, &str> {
+        s.split(',').filter_map(|e| e.split_once('=')).collect()
+    }
+    let rewritten: BTreeSet<&String> = storage_before
+        .iter()
+        .filter(|(table, was)| {
+            storage_after.get(*table).is_some_and(|now| {
+                let now = files(now);
+                files(was)
+                    .iter()
+                    .any(|(rel, file)| now.get(rel).is_some_and(|f| f != file))
+            })
+        })
+        .map(|(table, _)| table)
+        .collect();
     let column = |snap: &Snapshot, label: &str| {
         snap.objects()
             .iter()
@@ -806,12 +822,28 @@ pub fn run(
                 .iter()
                 .any(|(p, sql)| p.ends_with(".sql") && migate_core::emptied::sets_time_zone(sql));
         if (!zoned || declared)
-            && storage_before
-                .get(table)
-                .is_some_and(|was| storage_after.get(table) == Some(was))
+            && storage_before.contains_key(table)
+            && storage_after.contains_key(table)
+            && !rewritten.iter().any(|t| *t == table)
         {
             f.severity = Severity::Note;
             f.message.push_str("; the table and its indexes kept their storage in the sandbox: changed in place, no rewrite");
+        }
+    }
+    for table in rewritten {
+        let explained = findings.iter().any(|f| {
+            matches!(f.rule, "MG206" | "MG208" | "MG107")
+                && (f.object == *table || f.object.starts_with(&format!("{table}.")))
+        });
+        if !explained {
+            findings.push(Finding::new(
+                "MG412",
+                Severity::Warning,
+                table,
+                "rewritten in the sandbox: its files or an index's were replaced (VACUUM FULL, CLUSTER, a volatile \
+                 default, SET TABLESPACE), and production's copy blocks the app's writes for as long as its rows take \
+                 to copy",
+            ));
         }
     }
     match (&cfg.test, migrated) {

@@ -216,6 +216,8 @@ waits, with no `lock_timeout` or `statement_timeout` set, for a lock that holds 
 already existed (`ALTER TABLE`, a plain `CREATE INDEX`, a new table referencing it) is a warning (MG411). Queued behind
 one long query, it would stall every query after it; set a timeout first and retry the deploy when it times out. A
 timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`.
+A table the migrations rewrote for a reason no other rule names (`VACUUM FULL`, `CLUSTER`, a column added with a
+volatile default such as `clock_timestamp()`) is a warning too (MG412): the sandbox sees its files replaced.
 A type change PostgreSQL makes in place (`varchar` to `text`, a wider `numeric`) is a note, not MG206's warning: the
 sandbox sees the table and its indexes keep their storage. `timestamp` to `timestamptz` is in place only in a UTC
 session, so it stays a warning unless the migration sets its zone or `settings` gives production's (`timezone = "UTC"`).

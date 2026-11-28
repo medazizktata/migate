@@ -240,6 +240,12 @@ pub const RULES: &[Rule] = &[
         axes: "L",
     },
     Rule {
+        id: "MG412",
+        name: "table-rewritten",
+        description: "The migrations rewrote a table that already existed, or rebuilt one of its indexes, for a reason no other rule names (VACUUM FULL, CLUSTER, a column added with a volatile default, SET TABLESPACE): the sandbox saw its files replaced. On production that holds a lock that stops the app's writes, or every query, for as long as copying its rows takes.",
+        axes: "L",
+    },
+    Rule {
         id: "MG501",
         name: "drop-view",
         description: "A view was dropped. The running app may still query it.",

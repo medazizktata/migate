@@ -1998,6 +1998,36 @@ fn postgres_a_type_change_the_table_kept_its_storage_through_is_a_note() {
 }
 
 #[test]
+fn postgres_a_table_the_migrations_rewrote_is_mg412() {
+    for second in [
+        "vacuum full users;",
+        "alter table users add column seen timestamptz default clock_timestamp();",
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo(second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(
+            out.lines().any(|l| l.starts_with("warning")
+                && l.contains("MG412")
+                && l.contains("public.users")
+                && l.contains("rewritten")),
+            "{second}: {out}"
+        );
+    }
+    // A default PostgreSQL stores once, a new index, a type changed in place: the table keeps its files. A rewrite
+    // MG206 already names is not reported twice.
+    for second in [
+        "alter table users alter column id type bigint;",
+        "alter table users add column seen timestamptz default now();",
+        "create index users_email on users (email);",
+        "alter table users alter column legacy type text collate \"C\";",
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo(second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(!out.contains("MG412"), "{second}: {out}");
+    }
+}
+
+#[test]
 fn postgres_a_disabled_trigger_is_mg504() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create function touch() returns trigger language plpgsql as $$ begin new.legacy := 'x'; return new; end $$;\n\
