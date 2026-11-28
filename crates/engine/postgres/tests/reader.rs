@@ -97,6 +97,34 @@ fn col(s: &Snapshot, table: &str, name: &str) -> migate_core::schema::Column {
 }
 
 #[test]
+fn the_server_refuses_a_connection_without_its_password() {
+    let dir = Dir::new();
+    let server = Server::start(
+        &dir.0,
+        None,
+        &migate_migrators::tools().postgres_bin_dirs,
+        &Default::default(),
+        &mut |c| c.spawn(),
+    )
+    .unwrap();
+    let connect = |url: &str| {
+        Command::new("psql")
+            .args(["-X", "-A", "-t", "-d", url, "-c", "select 1"])
+            .env_remove("PGPASSWORD")
+            .env("PGPASSFILE", "/dev/null")
+            .output()
+            .unwrap()
+    };
+    assert!(connect(server.url()).status.success());
+    let host = server.url().split_once('@').unwrap().1;
+    let without = format!("postgresql://postgres@{host}");
+    let refused = connect(&without);
+    assert!(!refused.status.success(), "{without} connected");
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("password"), "{said}");
+}
+
+#[test]
 fn every_kind_is_read_from_a_real_server() {
     let dir = Dir::new();
     let server = Server::start(

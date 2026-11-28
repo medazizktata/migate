@@ -78,6 +78,21 @@ impl Server {
     ) -> Result<Server, String> {
         let bin = bindir(target.map(major).transpose()?, install_dirs)?;
         let data = dir.join("pgdata");
+        // The server listens on 127.0.0.1, where any local user can connect, so the superuser has a password only
+        // this run knows.
+        let password = random_password()?;
+        let pwfile = dir.join("pwfile");
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&pwfile)
+                .and_then(|mut f| f.write_all(password.as_bytes()))
+                .map_err(|e| format!("{}: {e}", pwfile.display()))?;
+        }
         let out = Command::new(bin.join("initdb"))
             .env_clear()
             .env("LC_ALL", "C")
@@ -86,7 +101,8 @@ impl Server {
                 &data.to_string_lossy(),
                 "-U",
                 USER,
-                "--auth=trust",
+                "--auth=scram-sha-256",
+                &format!("--pwfile={}", pwfile.display()),
                 "-E",
                 "UTF8",
                 "--no-locale",
@@ -135,9 +151,9 @@ impl Server {
                 .stdout(Stdio::null())
                 .stderr(log);
             let child = spawn(&mut command).map_err(|e| format!("cannot start postgres: {e}"))?;
-            let admin = format!("postgresql://{USER}@127.0.0.1:{port}/postgres");
+            let admin = format!("postgresql://{USER}:{password}@127.0.0.1:{port}/postgres");
             let mut server = Server {
-                url: format!("postgresql://{USER}@127.0.0.1:{port}/{DATABASE}"),
+                url: format!("postgresql://{USER}:{password}@127.0.0.1:{port}/{DATABASE}"),
                 bin: bin.clone(),
                 child,
             };
@@ -697,6 +713,16 @@ fn free_port() -> Result<u16, String> {
 }
 
 /// Run one statement (or several) with `psql`; its output, trimmed.
+/// 32 hex digits from the OS's random source: safe inside a URL as it is.
+fn random_password() -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|e| format!("/dev/urandom: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn psql(bin: &Path, url: &str, sql: &str) -> Result<String, String> {
     let out = Command::new(bin.join("psql"))
         .args([

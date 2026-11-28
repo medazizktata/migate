@@ -186,7 +186,7 @@ folders, or at `MIGATE_PG_BIN`) and stops it when the run ends or is cancelled. 
 ```toml
 [sandbox]
 engine = "postgres"
-env = { DATABASE_URL = "{url}" }   # postgresql://migate@127.0.0.1:<free port>/migate
+env = { DATABASE_URL = "{url}" }   # postgresql://postgres:<password>@127.0.0.1:<free port>/migate
 test = "pnpm test"
 settings = { lock_timeout = "5s" } # optional: what production's role or connection sets, for every session
 ```
