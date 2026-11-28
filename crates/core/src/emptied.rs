@@ -35,17 +35,7 @@ pub fn emptied_tables(sql: &str) -> Vec<(u32, String)> {
         let at = |i: usize| words.get(i).copied();
         let depth = |i: usize| statement.get(i).map_or(0, |(_, _, d)| *d);
         if at(0).is_some_and(|t| t.is("CREATE")) {
-            let mut i = 1;
-            while at(i).is_some_and(|t| ["TEMP", "TEMPORARY", "UNLOGGED"].iter().any(|k| t.is(k))) {
-                i += 1;
-            }
-            // `IF NOT EXISTS` may meet a table that is already there, rows and all: not a new one.
-            if at(i).is_some_and(|t| t.is("TABLE"))
-                && !at(i + 1).is_some_and(|t| t.is("IF"))
-                && let Some((name, _)) = name_at(&words, i + 1)
-            {
-                created.push(plain(&name));
-            }
+            created.extend(created_table(&words));
             continue;
         }
         let new = |name: &str| created.contains(&plain(name));
@@ -98,6 +88,94 @@ pub fn emptied_tables(sql: &str) -> Vec<(u32, String)> {
             {
                 out.push((statement[i].0, name));
             }
+        }
+    }
+    out
+}
+
+/// The table a `CREATE` statement makes, as [`plain`] names it, when it is new. `IF NOT EXISTS` may meet a table that
+/// is already there, rows and all: not a new one.
+fn created_table(words: &[&Tok]) -> Option<String> {
+    let at = |i: usize| words.get(i).copied();
+    let mut i = 1;
+    while at(i).is_some_and(|t| ["TEMP", "TEMPORARY", "UNLOGGED"].iter().any(|k| t.is(k))) {
+        i += 1;
+    }
+    if at(i).is_some_and(|t| t.is("TABLE")) && !at(i + 1).is_some_and(|t| t.is("IF")) {
+        name_at(words, i + 1).map(|(name, _)| plain(&name))
+    } else {
+        None
+    }
+}
+
+/// Columns a top-level `UPDATE` with no `WHERE` and no `FROM` sets to one literal (a string, a number, `TRUE`,
+/// `FALSE`, `NULL`, `DEFAULT`) in every row, as `(line, table as written, column)`: whatever each row held there is
+/// gone. A value computed from the row (a backfill) keeps it. A table the same text creates first is left out.
+/// shortcut: an UPDATE inside a `WITH` clause is not read; read it when one is seen in practice.
+pub fn overwritten(sql: &str) -> Vec<(u32, String, String)> {
+    let mut created: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for statement in statements(&lex(sql)) {
+        let words: Vec<&Tok> = statement.iter().map(|(_, t, _)| t).collect();
+        let at = |i: usize| words.get(i).copied();
+        let top = |i: usize| statement.get(i).is_some_and(|(_, _, d)| *d == 0);
+        if at(0).is_some_and(|t| t.is("CREATE")) {
+            created.extend(created_table(&words));
+            continue;
+        }
+        if !at(0).is_some_and(|t| t.is("UPDATE"))
+            || (0..words.len()).any(|i| top(i) && (words[i].is("WHERE") || words[i].is("FROM")))
+        {
+            continue;
+        }
+        let first = if at(1).is_some_and(|t| t.is("ONLY")) {
+            2
+        } else {
+            1
+        };
+        let Some((table, mut i)) = name_at(&words, first) else {
+            continue;
+        };
+        if created.contains(&plain(&table)) {
+            continue;
+        }
+        if at(i) == Some(&Tok::Punct('*')) {
+            i += 1;
+        }
+        if at(i).is_some_and(|t| t.is("AS")) {
+            i += 2;
+        } else if at(i).is_some_and(|t| !t.is("SET")) {
+            i += 1;
+        }
+        if !at(i).is_some_and(|t| t.is("SET")) {
+            continue;
+        }
+        // Each `column = value` up to the next top-level comma, or RETURNING.
+        let end = (i..words.len())
+            .find(|&j| top(j) && words[j].is("RETURNING"))
+            .unwrap_or(words.len());
+        let mut j = i + 1;
+        while j < end {
+            let next = (j..end)
+                .find(|&k| top(k) && words[k] == &Tok::Punct(','))
+                .unwrap_or(end);
+            let value = &words[(j + 2).min(next)..next];
+            let literal = |t: &Tok| {
+                ["TRUE", "FALSE", "NULL", "DEFAULT"].iter().any(|k| t.is(k))
+                    || matches!(t, Tok::Word(w) if w.parse::<f64>().is_ok())
+            };
+            let is_literal = match value {
+                [] => true,
+                [v] => literal(v),
+                [Tok::Punct('-'), v] => literal(v),
+                _ => false,
+            };
+            if let (Some(column), Some(Tok::Punct('='))) = (at(j).and_then(Tok::name), at(j + 1))
+                && is_literal
+            {
+                out.push((statement[0].0, table.clone(), column.to_string()));
+            }
+            j = next + 1;
         }
     }
     out
@@ -262,7 +340,7 @@ fn dollar_tag(c: &[char], i: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::emptied_tables;
+    use super::{emptied_tables, overwritten};
 
     fn found(sql: &str) -> Vec<(u32, String)> {
         emptied_tables(sql)
@@ -282,6 +360,32 @@ mod tests {
             found("WITH gone AS (SELECT 1) DELETE FROM t RETURNING *;"),
             [(1, "t".to_string())]
         );
+    }
+
+    #[test]
+    fn an_update_setting_every_row_to_one_literal_overwrites_its_columns() {
+        let cols = |sql| overwritten(sql);
+        assert_eq!(
+            cols("SELECT 1;\nUPDATE public.users SET name = 'x', n = 0, flag = TRUE, gone = NULL;"),
+            [
+                (2, "public.users".to_string(), "name".to_string()),
+                (2, "public.users".to_string(), "n".to_string()),
+                (2, "public.users".to_string(), "flag".to_string()),
+                (2, "public.users".to_string(), "gone".to_string()),
+            ]
+        );
+        // Values computed per row (a backfill), a WHERE, a FROM, and a table created in the same text keep data.
+        for sql in [
+            "UPDATE users SET name_lower = lower(name);",
+            "UPDATE users SET copy = name;",
+            "UPDATE users SET name = 'x' WHERE id = 1;",
+            "UPDATE users SET name = 'x' FROM u WHERE u.id = users.id;",
+            "UPDATE users SET (a, b) = (1, 2) WHERE id = 1;",
+            "CREATE TABLE users (name text);\nUPDATE users SET name = 'x';",
+            "-- UPDATE users SET name = 'x';\nSELECT 'UPDATE users SET name = 1;';",
+        ] {
+            assert!(cols(sql).is_empty(), "{sql}: {:?}", cols(sql));
+        }
     }
 
     #[test]

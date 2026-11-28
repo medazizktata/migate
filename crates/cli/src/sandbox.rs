@@ -450,6 +450,37 @@ pub fn run(
     };
     let mut findings = too_new;
     findings.extend(migate_core::lock::unguarded(&locks));
+    // Values an UPDATE replaces in every row with one literal, read from its text: a count of values cannot see them
+    // change. Only a column there at base holds anything; filling a column the change adds is a backfill.
+    let at_base = |table: &str, column: &str| {
+        let (ns, name) = table
+            .rsplit_once('.')
+            .map_or((None, table), |(n, t)| (Some(n), t));
+        before.objects().iter().any(|o| {
+            o.kind() == Kind::Column
+                && o.name.eq_ignore_ascii_case(column)
+                && o.parent
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(name))
+                && ns.is_none_or(|n| o.namespace.eq_ignore_ascii_case(n))
+        })
+    };
+    for (path, text) in added.iter().filter(|(p, _)| p.ends_with(".sql")) {
+        for (line, table, column) in migate_core::emptied::overwritten(text) {
+            if at_base(&table, &column) {
+                findings.push(
+                    Finding::new(
+                        "MG107",
+                        Severity::Error,
+                        format!("{table}.{column}"),
+                        "every row's value replaced by one literal (an UPDATE without WHERE): production loses \
+                         what each row held",
+                    )
+                    .at(path.clone(), line),
+                );
+            }
+        }
+    }
     // A parent rebuilt in place takes its cascading children with it when it is dropped (drizzle-orm#4938).
     let identities_after = db.table_identities()?;
     let rebuilt: BTreeSet<&String> = identities_before

@@ -2504,6 +2504,31 @@ fn a_migration_emptying_a_table_is_data_loss_even_with_no_rows_to_count() {
 }
 
 #[test]
+fn a_migration_setting_a_column_to_one_value_in_every_row_is_data_loss() {
+    let r = sandbox_repo(SANDBOX_TOML, "SELECT 1;\nUPDATE users SET email = 'x';");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG107")
+            && l.contains("users.email (migrations/0002_change.sql:2)")
+            && l.contains("every row's value replaced by one literal")),
+        "{out}"
+    );
+    // A backfill of a column the change adds, a value computed per row, a filter, and a marker naming why pass.
+    for second in [
+        "ALTER TABLE users ADD COLUMN nick TEXT;\nUPDATE users SET nick = 'x';",
+        "UPDATE users SET email = lower(email);",
+        "UPDATE users SET email = 'x' WHERE id = 1;",
+        "-- migate: contract delete-all-rows users.email -- every address is re-collected\nUPDATE users SET email = 'x';",
+    ] {
+        let r = sandbox_repo(SANDBOX_TOML, second);
+        let (code, out, err) = sandbox_check(&r, &[]);
+        assert_eq!(code, 0, "{second}\n{out}{err}");
+    }
+}
+
+#[test]
 fn sandbox_catches_values_a_migration_blanks_without_losing_rows() {
     let seeded = SANDBOX_TOML.replace("test = ", "seed = \"python3 seed.py\"\ntest = ");
     // The base migration leaves a row with a legacy value; the change blanks it but deletes nothing.

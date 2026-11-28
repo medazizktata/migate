@@ -104,7 +104,8 @@ the table and creates it again under its own name leaves no trace without rows: 
 `change_column_null` deleted a parent's cascading children in our test, so with Rails only a seed shows it (MG105).
 A SQL migration that empties a table outright (a `DELETE` with no `WHERE`, also inside a `WITH`, or a `TRUNCATE`) is an
 error from its text (MG107), rows or not, in a check with a `[sandbox]` section; a table the same migration creates is
-exempt, and a marker accepts a deliberate emptying.
+exempt, and a marker accepts a deliberate emptying. So is an `UPDATE` with no `WHERE` that sets a column the base
+version had to one literal in every row; a backfill of a column the change adds, or a value computed per row, passes.
 On PostgreSQL, a sequence the migrations set at or below the largest value its column holds (a `RESTART`, a `setval`)
 is an error (MG604), when the sandbox's database holds rows there.
 

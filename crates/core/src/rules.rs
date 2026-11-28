@@ -116,7 +116,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG107",
         name: "delete-all-rows",
-        description: "A migration deletes every row of a table: a DELETE with no WHERE, or a TRUNCATE. Read from the migration's text, so it is seen even when the sandbox's database holds no rows there (MG105 counts rows, and an empty table loses none). A table the same migration creates is exempt. Accept a deliberate emptying with a marker naming why.",
+        description: "A migration deletes every row of a table (a DELETE with no WHERE, or a TRUNCATE), or replaces a column's value in every row with one literal (an UPDATE with no WHERE). Read from the migration's text, so it is seen even when the sandbox's database holds no rows there (MG105 counts rows, and an empty table loses none). A table the same migration creates is exempt. Accept a deliberate emptying with a marker naming why.",
         axes: "D",
     },
     Rule {
