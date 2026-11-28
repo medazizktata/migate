@@ -129,7 +129,9 @@ pub fn duration(text: &str) -> Result<std::time::Duration, String> {
         _ => 0,
     };
     match number.parse::<u64>() {
-        Ok(n) if n > 0 && seconds > 0 => Ok(std::time::Duration::from_secs(n * seconds)),
+        Ok(n) if n > 0 && seconds > 0 && n.checked_mul(seconds).is_some() => {
+            Ok(std::time::Duration::from_secs(n * seconds))
+        }
         _ => Err(format!("{text:?} is not a duration such as 90s, 30m or 2h")),
     }
 }
@@ -157,7 +159,18 @@ mod tests {
         assert_eq!(duration("90s"), Ok(Duration::from_secs(90)));
         assert_eq!(duration("30m"), Ok(Duration::from_secs(1800)));
         assert_eq!(duration(" 2h "), Ok(Duration::from_secs(7200)));
-        for bad in ["", "0m", "30", "m", "1.5h", "-1s", "10 m", "5d"] {
+        // u64::MAX hours overflows the seconds.
+        for bad in [
+            "",
+            "0m",
+            "30",
+            "m",
+            "1.5h",
+            "-1s",
+            "10 m",
+            "5d",
+            "18446744073709551615h",
+        ] {
             assert!(duration(bad).is_err(), "{bad:?}");
         }
     }
