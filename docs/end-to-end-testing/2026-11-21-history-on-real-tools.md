@@ -3,7 +3,7 @@
 Run 10 of migate's end-to-end runs; migate `7e58cf6`, then `ca4eed2` after the fix this run led to. How runs are
 judged, and the others: `README.md`.
 
-`migate history` compares what production's history table records with the repository and the ledger (TASK-21). Here
+`migate history` compares what production's history table records with the repository and the ledger. Here
 the "production" databases were written by the real tools, read back by real clients, never a real production.
 
 **Four sample apps on PostgreSQL 18, read with `psql` and each migrator's own history query.** Each state was set up

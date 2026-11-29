@@ -3,7 +3,7 @@
 Run 9 of migate's end-to-end runs; migate built from the working tree before `MG104` was committed. How runs are
 judged, and the others: `README.md`.
 
-The question (TASK-33): when a migration rebuilds a parent table, do its `ON DELETE CASCADE` children survive, and
+The question: when a migration rebuilds a parent table, do its `ON DELETE CASCADE` children survive, and
 can migate tell without rows to count? Measured on SQLite with real tools, each parent holding one row and two
 children.
 

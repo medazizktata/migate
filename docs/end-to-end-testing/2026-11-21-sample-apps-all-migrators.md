@@ -34,12 +34,12 @@ Rails on SQLite needed the `sqlite3` gem.
 
 **20 cases: 11 caught, 6 correct passes, 3 blocked by a schema rule where the tests saw nothing, 0 missed.** The three
 blocks are schema rules deciding on their own (a dropped column, a new CHECK), by the owner's decision that passing
-tests do not soften them (TASK-60). 2 to 23 s per case.
+tests do not soften them (run 4 showed that letting them do so let a real break through). 2 to 23 s per case.
 
-All four renames now say "column dropped; or renamed to <new>" (TASK-79, fixed today); before, they read as an
+All four renames now say "column dropped; or renamed to <new>" (fixed today); before, they read as an
 unrelated drop and add.
 
-Also checked on real tools, for TASK-34:
+Also checked on real tools, for migrations that fail and databases the project does not write:
 - **A failed migration that is not rolled back:** a Prisma migration whose first statement adds a column and whose
   second fails gives MG803 and names the column it left behind; the same failure in Django, which rolls back, gives
   MG803 alone.
