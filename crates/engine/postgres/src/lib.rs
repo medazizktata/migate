@@ -458,6 +458,30 @@ impl engine::Database for Db<'_> {
     fn schema_sql(&self) -> Result<BTreeMap<String, String>, String> {
         Ok(BTreeMap::new())
     }
+    fn wal_position(&self) -> Result<Option<u64>, String> {
+        // The insert position, not the written one: a statement's records count before they are flushed.
+        let n = psql(
+            &self.0.bin,
+            &self.0.url,
+            "select pg_current_wal_insert_lsn() - '0/0'::pg_lsn",
+        )?;
+        n.parse::<f64>()
+            .map(|b| Some(b as u64))
+            .map_err(|e| format!("write-ahead log position `{n}`: {e}"))
+    }
+    fn table_bytes(&self) -> Result<Option<u64>, String> {
+        let n = psql(
+            &self.0.bin,
+            &self.0.url,
+            &format!(
+                "select coalesce(sum(pg_total_relation_size(c.oid)), 0) from pg_class c \
+                 join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and {USER_SCHEMA}"
+            ),
+        )?;
+        n.parse::<f64>()
+            .map(|b| Some(b as u64))
+            .map_err(|e| format!("table sizes `{n}`: {e}"))
+    }
     fn table_storage(&self) -> Result<BTreeMap<String, String>, String> {
         // The files of the table (its partitions, if partitioned) and of every index on it, by name: a rebuilt index
         // can keep its file under a new oid, and a new collation rebuilds one where the table keeps its own.

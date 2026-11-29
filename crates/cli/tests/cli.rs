@@ -2031,6 +2031,35 @@ fn postgres_an_existing_columns_identity_or_generation_changed_stays_an_mg208_wa
 }
 
 #[test]
+fn postgres_migrations_writing_more_log_than_the_data_is_mg413() {
+    let first = |rows: u32| {
+        format!(
+            "create table users (id serial primary key, email text not null, legacy text);\n\
+             insert into users (email) select 'user' || g || '@example.com' from generate_series(1, {rows}) g;"
+        )
+    };
+    let (code, out, err) = sandbox_check(
+        &pg_repo_from(&first(30_000), "update users set legacy = 'was ' || email;"),
+        &[],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("warning")
+            && l.contains("MG413")
+            && l.contains("of write-ahead log")),
+        "{out}"
+    );
+    // A column added writes next to nothing; a backfill of 100 rows is too little data to judge by.
+    for (rows, second) in [
+        (30_000, "alter table users add column note text;"),
+        (100, "update users set legacy = 'was ' || email;"),
+    ] {
+        let (_, out, err) = sandbox_check(&pg_repo_from(&first(rows), second), &[]);
+        assert!(!out.contains("MG413"), "{rows} rows, {second}: {out}{err}");
+    }
+}
+
+#[test]
 fn postgres_a_table_the_migrations_rewrote_is_mg412() {
     for second in [
         "vacuum full users;",

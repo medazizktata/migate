@@ -907,6 +907,12 @@ impl engine::Database for File {
     fn sequences_behind(&self) -> Result<Vec<engine::SequenceBehind>, String> {
         Ok(Vec::new())
     }
+    fn wal_position(&self) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+    fn table_bytes(&self) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
     fn table_storage(&self) -> Result<BTreeMap<String, String>, String> {
         Ok(BTreeMap::new())
     }

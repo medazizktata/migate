@@ -95,6 +95,11 @@ pub trait Database {
     /// Each table's storage, `namespace.table` -> a token that changes when the engine rewrites the table or rebuilds
     /// one of its indexes, and not when it changes the table in place. Empty for an engine that does not tell.
     fn table_storage(&self) -> Result<BTreeMap<String, String>, String>;
+    /// Where the engine's write-ahead log stands, in bytes, so two readings give what was written between them. `None`
+    /// for an engine without one.
+    fn wal_position(&self) -> Result<Option<u64>, String>;
+    /// The bytes the user tables take on disk, their indexes included. `None` for an engine that does not tell.
+    fn table_bytes(&self) -> Result<Option<u64>, String>;
     /// Every table's place in logical replication. Empty for an engine without publications.
     fn replication(&self) -> Result<Vec<Replication>, String>;
     /// Each table's storage identity, `namespace.table` -> a token that changes when the table is dropped and created

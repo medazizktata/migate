@@ -425,10 +425,14 @@ pub fn run(
     };
     let identities_before = db.table_identities()?;
 
+    let (wal_before, table_bytes) = (db.wal_position()?, db.table_bytes()?);
     db.watch_locks()?;
     eprintln!("migate: migrating it to HEAD");
     let out = kept.save("head-migrate", sh(&migrate, &head_dir, &migrate_env)?)?;
     let locks = db.locks_taken()?;
+    let wal_written = wal_before
+        .zip(db.wal_position()?)
+        .map(|(was, now)| now.saturating_sub(was));
     let after = without_host_tables(db.snapshot()?);
     // Read now: migate's own calibration writes to the file later, which would record migate's version instead.
     let newer_writer = db.newer_writer();
@@ -438,6 +442,7 @@ pub fn run(
     };
     let mut findings = too_new;
     findings.extend(migate_core::lock::unguarded(&locks));
+    findings.extend(migate_core::wal::heavy(wal_written, table_bytes));
     findings.extend(migate_core::emptied::replaced_all(&added, &before));
     findings.extend(migate_core::rebuild::cascaded(
         &identities_before,

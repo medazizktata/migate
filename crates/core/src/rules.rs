@@ -252,6 +252,12 @@ pub const RULES: &[Rule] = &[
         axes: "L",
     },
     Rule {
+        id: "MG413",
+        name: "heavy-write-ahead-log",
+        description: "The migrations wrote at least half as much write-ahead log as the data the tables held before them (PostgreSQL, once the tables hold 1 MB or more): a backfill, a rewrite or a delete of every row. Replicas replay all of it and fall behind while they do, serving stale reads during the deploy. The ratio holds at any row count; production writes more than the sandbox, which skips full-page writes. Batch the change, or run it when replicas can lag.",
+        axes: "L",
+    },
+    Rule {
         id: "MG501",
         name: "drop-view",
         description: "A view was dropped. The running app may still query it.",
@@ -398,7 +404,7 @@ mod tests {
         // The rules the core's modules emit outside the classifier, which lists its own.
         for id in [
             "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007", "MG104", "MG105",
-            "MG106", "MG213", "MG214", "MG412", "MG604", "MG801",
+            "MG106", "MG213", "MG214", "MG412", "MG413", "MG604", "MG801",
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }
