@@ -31,7 +31,7 @@ A release is for someone to use, not to exercise the pipeline. Cut one when all 
 - no known false alarm or missed break is left open without a task and a decision;
 - there is a binary, or an install path, for the people who will use it.
 
-The first release, `0.1.0`, waits on that (TASK-69).
+The first release, `0.1.0`, met them and was published on 2026-11-25, with a Linux binary and its checksum.
 
 ## The cycle
 

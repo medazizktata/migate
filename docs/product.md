@@ -217,6 +217,6 @@ planned before large-database support is claimed.
 | A blind test drive on real Django, Rails, Drizzle, Prisma and D1 projects | done (`end-to-end-testing/2026-11-19-test-drive-1.md`); its findings are being fixed |
 | The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 18 (partitions and extension objects skipped) |
 | The pre-boot runner, production checks, PR comment | planned (backlog) |
-| First public release | not yet |
+| First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`) |
 
 Name: migate. Licence: Apache-2.0. Language: Rust.

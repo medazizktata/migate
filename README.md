@@ -8,10 +8,10 @@ history. Offline means migate itself needs no network and sends nothing anywhere
 they would on your machine, so an install in `setup` still downloads what your lockfile names, and a framework's
 telemetry still reports home (Payload's does on every `payload migrate`, unless its config sets `telemetry: false`).
 
-Status: early, not released. Works today on SQLite projects (Cloudflare D1's local mode included) and on PostgreSQL
-projects, with a throwaway local server. `docs/product.md`
-marks what is built and what is planned. (Earlier documents call it `migration-guard`, its working name.)
-Licence: Apache-2.0 (`LICENSE`). Start here:
+Status: early. The first release, 0.1.0, was published on GitHub on 2026-11-25 (`CHANGELOG.md`). Works today on
+SQLite projects (Cloudflare D1's local mode included) and on PostgreSQL projects, with a throwaway local server.
+`docs/product.md` marks what is built and what is planned. (Earlier documents call it `migration-guard`, its working
+name.) Licence: Apache-2.0 (`LICENSE`). Start here:
 
 - `docs/product.md`: the product: the problem, who it is for, what it does, what it is not, and where it stands.
 - `docs/research/README.md`: the summary: the gap, the validation, the architecture, the stack, what is not verified,
@@ -295,5 +295,5 @@ plain `cargo clippy` in a shell runs Homebrew's newer clippy. The checks and the
 toolchain themselves); commands typed by hand are. TASK-42 holds the history.
 
 ## Next
-- The first release, 0.1.0 (`docs/releasing.md`): the work so far is tried on real projects (`docs/end-to-end-testing/`);
-  what remains is building the release binary.
+- The next release (`docs/releasing.md`): the work on `main` since 0.1.0, once it is tried on real projects
+  (`docs/end-to-end-testing/`).
