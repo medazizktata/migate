@@ -281,9 +281,10 @@ Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--fo
   enable the hooks in `.githooks`: pre-commit (spelling for docs; format and clippy for the packages a change
   touches; CI runs the tests and the full suite on the push) and commit-msg (the message rule in `CLAUDE.md`). Skip it if your global `core.hooksPath` already calls a repository's `.githooks`.
 - The code follows `docs/architecture-decisions/0001-hexagonal-core.md`: a pure core, ports added only when needed.
-- `bash scripts/check.sh` runs every check, the same way CI does: rustfmt, clippy (lints and type checks, `-D warnings`),
-  rustdoc, tests, the core dependency rule, cargo-deny (advisories, licences, sources), shellcheck, actionlint and typos.
-  A missing tool fails the run; `MIGATE_ALLOW_MISSING=1` runs what is installed.
+- `bash scripts/check.sh` runs the checks of CI's main job, on the same pinned toolchain: rustfmt, clippy (lints and
+  type checks, `-D warnings`), rustdoc, tests, the core dependency rule, cargo-deny (advisories, licences, sources),
+  shellcheck, actionlint and typos. It leaves out CI's other two jobs: the minimum Rust version and the PostgreSQL
+  versions. A missing tool fails the run; `MIGATE_ALLOW_MISSING=1` runs what is installed.
 - CI (`.github/workflows/ci.yml`) runs that script, checks the minimum Rust version (1.89) and runs the PostgreSQL
   tests on 15 to 19; its actions are pinned to commit SHAs. It runs on GitHub's runners, and a run that fails there runs
   again on a self-hosted runner (`docs/ci-runner.md`).
