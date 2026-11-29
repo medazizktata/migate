@@ -63,5 +63,5 @@ patch number for fixes only.
 
 ## Not yet
 
-Binaries for macOS and for Linux on ARM, and the npm, pip, Homebrew and GitHub Action packages, are TASK-25. macOS
+Binaries for macOS and for Linux on ARM, and the npm, pip, Homebrew and GitHub Action packages, are not built yet. macOS
 runners are free now that the repository is public, so they wait only for a release that needs them.

@@ -292,7 +292,8 @@ Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--fo
 
 **Known local issue (development Mac):** `/opt/homebrew/bin` comes before rustup's `~/.cargo/bin` on the PATH, so a
 plain `cargo clippy` in a shell runs Homebrew's newer clippy. The checks and the hook are not affected (they pin the
-toolchain themselves); commands typed by hand are. TASK-42 holds the history.
+toolchain themselves); commands typed by hand are. The fix, still open, is to put `~/.cargo/bin` first on the PATH
+or to keep a single Rust install.
 
 ## Next
 - The next release (`docs/releasing.md`): the work on `main` since 0.1.0, once it is tried on real projects
