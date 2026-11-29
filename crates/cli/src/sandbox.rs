@@ -439,44 +439,13 @@ pub fn run(
     let mut findings = too_new;
     findings.extend(migate_core::lock::unguarded(&locks));
     findings.extend(migate_core::emptied::replaced_all(&added, &before));
-    // A parent rebuilt in place takes its cascading children with it when it is dropped (drizzle-orm#4938).
-    let identities_after = db.table_identities()?;
-    let rebuilt: BTreeSet<&String> = identities_before
-        .iter()
-        .filter(|(table, page)| identities_after.get(*table).is_some_and(|now| now != *page))
-        .map(|(table, _)| table)
-        .collect();
-    for o in before.objects() {
-        let Detail::ForeignKey(fk) = &o.detail else {
-            continue;
-        };
-        let parent = format!("{}.{}", fk.ref_namespace, fk.ref_table);
-        let what = match fk.on_delete.to_ascii_uppercase().as_str() {
-            "CASCADE" => "deletes",
-            "SET NULL" | "SET DEFAULT" => "blanks the reference in",
-            _ => continue,
-        };
-        // A child the same change drops has no rows left to lose (its drop is MG101).
-        let child_stays = o.parent.as_deref().is_some_and(|child| {
-            after
-                .objects()
-                .iter()
-                .any(|t| t.kind() == Kind::Table && t.namespace == o.namespace && t.name == child)
-        });
-        if rebuilt.contains(&parent) && child_stays && !migrator.foreign_keys_off_for_rebuilds {
-            let child = format!("{}.{}", o.namespace, o.parent.as_deref().unwrap_or("?"));
-            findings.push(Finding::new(
-                "MG104",
-                Severity::Error,
-                parent.clone(),
-                format!(
-                    "rebuilt (dropped, then a copy renamed into its place); with foreign keys enforced during the \
-                     migration, as D1 always does, dropping it {what} every row of {child} (ON DELETE {})",
-                    fk.on_delete
-                ),
-            ));
-        }
-    }
+    findings.extend(migate_core::rebuild::cascaded(
+        &identities_before,
+        &db.table_identities()?,
+        &before,
+        &after,
+        migrator.foreign_keys_off_for_rebuilds,
+    ));
     // The definitions the head migrations added or changed, as the engine stores them: what a migration that is not
     // a SQL file wrote, whatever language built it.
     if let (true, Some(target)) = (unread, &cfg.target_version) {
