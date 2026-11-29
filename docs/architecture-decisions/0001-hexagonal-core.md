@@ -31,17 +31,17 @@ the file system and the teams' own test commands are slow, varied and hard to fa
 
 | Crate | Role | Exists |
 |---|---|---|
-| `migate-core` | the rules; pure functions; no I/O | yes |
+| `migate-core` | the rules; pure functions; no I/O | yes: the ledger, order, production history, contract markers, the schema diff, and the judgement of what the sandbox measured (rows lost, tables emptied, rebuilt or rewritten, sequences, replication, privileges, locks, changes the model does not cover) |
 | `migate-migrators` | migration-tool definitions (TOML) and their interpreter | yes |
-| `migate` | CLI, composition root | yes: `check`, `ledger record` |
-| (in `migate`: `project.rs`, `git.rs`, `ledger_file.rs`) | project files, the git base lookup, the ledger file | done in TASK-37; a separate crate when a second consumer needs it |
+| `migate` | CLI, composition root | yes: `check`, `history`, `ledger record` |
+| (in `migate`: `project.rs`, `git.rs`, `ledger_file.rs`) | project files, the git base lookup, the ledger file | yes; a separate crate when a second consumer needs it |
 | (in `migate-core`: `engine.rs`) | the engine port: `Sandbox` (placeholders, open the migrated database) and `Database` (snapshot, row counts, drop all but the history); declarations only | yes, with the second engine |
-| `migate-engine-sqlite` | SQLite (and D1's local files) schema reader and a temp-file sandbox, behind the engine port | done in TASK-16 |
-| `migate-engine-postgres` | PostgreSQL: a throwaway local server (initdb, `postgres` as a child) and a catalog reader through `psql` JSON, behind the engine port | done in TASK-17 |
-| later MySQL and SQL Server | schema reader, transport, sandbox per engine, each implementing the engine port | TASK-27, TASK-28 |
-| (in `migate`: `sandbox.rs`) | the two-checkout throwaway-database run: migrate at base and HEAD, diff, the base version's tests (fresh mode) | SQLite; a `migate-runner` crate when the pre-boot mode or a second engine needs it (TASK-32) |
-| `migate-host-*` | production history, read-only checks, restore points | with TASK-21, TASK-22 |
-| `migate-report` | text, JSON, SARIF, PR comment | with TASK-24 |
+| `migate-engine-sqlite` | SQLite (and D1's local files) schema reader and a temp-file sandbox, behind the engine port | yes |
+| `migate-engine-postgres` | PostgreSQL: a throwaway local server (initdb, `postgres` as a child) and a catalog reader through `psql` JSON, behind the engine port | yes |
+| later MySQL and SQL Server | schema reader, transport, sandbox per engine, each implementing the engine port | not started |
+| (in `migate`: `sandbox.rs`) | the two-checkout throwaway-database run: migrate at base and HEAD, diff, the base version's tests (fresh mode) | yes, on SQLite and PostgreSQL; a `migate-runner` crate when the pre-boot mode (Rails) needs it |
+| `migate-host-*` | production history, read-only checks, restore points | not created: `migate history` runs the release job's own read-only command; read-only checks and restore points are not built |
+| `migate-report` | text, JSON, SARIF, PR comment | not created: text, JSON and SARIF are in `migate` (`output.rs`); the PR comment is not built |
 
 Adapters depend on `migate-core`; `migate-core` depends on no migate crate. The CLI depends on all of them.
 
@@ -58,12 +58,12 @@ The workspace lints add `unsafe_code = "forbid"` and refuse `unwrap()` outside t
 
 | Port | Arrives with | Its two sides |
 |---|---|---|
-| project source: migration files, the ledger file, the base branch's copy | TASK-37 (`migate check`) | **no trait yet**: the core takes plain data, and the end-to-end tests build real temporary git repositories, so no double was needed. A trait comes when a second source does (for example reading a remote repository). |
-| transport and schema reader | TASK-16 (SQLite) | SQLite; Postgres in TASK-17 |
-| sandbox | TASK-16, TASK-17 | temp-file SQLite; cloned Postgres cluster; later containers |
-| version runner | TASK-32 | fresh run; pre-boot run (Rails) |
-| history and host | TASK-21, TASK-22 | a connection URL; Wrangler/D1; later Neon, RDS and others |
-| reporter | TASK-24 | text, JSON, SARIF, PR comment |
+| project source: migration files, the ledger file, the base branch's copy | `migate check` | **no trait yet**: the core takes plain data, and the end-to-end tests build real temporary git repositories, so no double was needed. A trait comes when a second source does (for example reading a remote repository). |
+| transport and schema reader | the SQLite engine | SQLite; PostgreSQL |
+| sandbox | the SQLite and PostgreSQL engines | temp-file SQLite; a throwaway Postgres cluster (`initdb`); later containers |
+| version runner | the old version's tests as the primary check | fresh run (built); pre-boot run (Rails, not built) |
+| history and host | the production-history comparison; read-only production checks | a command the release job gives (`psql`, Wrangler/D1); later Neon, RDS and others |
+| reporter | the reporters and the PR comment | text, JSON, SARIF, PR comment |
 
 Out-of-tree plug-ins (third-party engines or hosts) talk to migate as subprocesses speaking JSON
 (`architecture.md` section 3); that protocol is itself an adapter behind the same ports, built when the first outside
