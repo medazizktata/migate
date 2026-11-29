@@ -2,6 +2,9 @@
 //! from the migration's text, so the loss is seen even when the sandbox's database holds no rows in that table: MG105
 //! counts rows, and an empty table loses none.
 
+use crate::schema::{Kind, Snapshot};
+use crate::{Finding, Severity};
+
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
     Word(String),
@@ -357,9 +360,67 @@ fn dollar_tag(c: &[char], i: usize) -> Option<usize> {
     (c.get(j) == Some(&'$')).then_some(j)
 }
 
+/// MG107 for each table a statement in the change's SQL migrations (`added`: path and text) empties, except a table
+/// `host` names (the migration tool's own bookkeeping).
+pub fn deleted_all(added: &[(String, String)], host: impl Fn(&str) -> bool) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (path, text) in added.iter().filter(|(p, _)| p.ends_with(".sql")) {
+        for (line, table) in emptied_tables(text).into_iter().filter(|(_, t)| !host(t)) {
+            findings.push(
+                Finding::new(
+                    "MG107",
+                    Severity::Error,
+                    table,
+                    "every row deleted (a DELETE without WHERE, or a TRUNCATE): production loses them, whatever the \
+                     sandbox's database held",
+                )
+                .at(path.clone(), line),
+            );
+        }
+    }
+    findings
+}
+
+/// MG107 for each column a statement in the change's SQL migrations sets to one literal in every row, where `before`
+/// (the base version's schema) has the column: filling a column the change adds is a backfill.
+pub fn replaced_all(added: &[(String, String)], before: &Snapshot) -> Vec<Finding> {
+    let at_base = |table: &str, column: &str| {
+        let (ns, name) = table
+            .rsplit_once('.')
+            .map_or((None, table), |(n, t)| (Some(n), t));
+        before.objects().iter().any(|o| {
+            o.kind() == Kind::Column
+                && o.name.eq_ignore_ascii_case(column)
+                && o.parent
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(name))
+                && ns.is_none_or(|n| o.namespace.eq_ignore_ascii_case(n))
+        })
+    };
+    let mut findings = Vec::new();
+    for (path, text) in added.iter().filter(|(p, _)| p.ends_with(".sql")) {
+        for (line, table, column) in overwritten(text) {
+            if at_base(&table, &column) {
+                findings.push(
+                    Finding::new(
+                        "MG107",
+                        Severity::Error,
+                        format!("{table}.{column}"),
+                        "every row's value replaced by one literal (an UPDATE without WHERE): production loses \
+                         what each row held",
+                    )
+                    .at(path.clone(), line),
+                );
+            }
+        }
+    }
+    findings
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{emptied_tables, overwritten, sets_time_zone};
+    use super::{deleted_all, emptied_tables, overwritten, replaced_all, sets_time_zone};
+    use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily};
 
     fn found(sql: &str) -> Vec<(u32, String)> {
         emptied_tables(sql)
@@ -379,6 +440,64 @@ mod tests {
             found("WITH gone AS (SELECT 1) DELETE FROM t RETURNING *;"),
             [(1, "t".to_string())]
         );
+    }
+
+    #[test]
+    fn mg107_names_the_file_and_line_and_skips_the_tools_own_tables() {
+        let added = vec![
+            (
+                "migrations/0002.sql".to_string(),
+                "select 1;\ndelete from users;\ntruncate d1_migrations;".to_string(),
+            ),
+            (
+                "migrations/0003.ts".to_string(),
+                "delete from users;".to_string(),
+            ),
+        ];
+        let f = deleted_all(&added, |t| t == "d1_migrations");
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].rule, f[0].object.as_str()), ("MG107", "users"));
+        assert_eq!(f[0].at, Some(("migrations/0002.sql".to_string(), 2)));
+    }
+
+    #[test]
+    fn a_literal_set_in_every_row_counts_only_for_a_column_the_base_had() {
+        let column = |name: &str| Object {
+            namespace: "public".into(),
+            name: name.into(),
+            parent: Some("users".into()),
+            detail: Detail::Column(Column {
+                ordinal: 0,
+                data_type: DataType {
+                    raw: "text".into(),
+                    family: TypeFamily::Text,
+                    length: None,
+                    precision: None,
+                    scale: None,
+                },
+                nullable: true,
+                default: None,
+                generated: None,
+                identity: false,
+                collation: None,
+            }),
+        };
+        let before = Snapshot::new(
+            "test",
+            None,
+            [Kind::Column].into_iter().collect(),
+            vec![column("email")],
+        )
+        .unwrap();
+        let added = vec![(
+            "migrations/0002.sql".to_string(),
+            "update users set email = 'x';\nupdate users set nickname = 'y';".to_string(),
+        )];
+        let f: Vec<String> = replaced_all(&added, &before)
+            .into_iter()
+            .map(|f| f.object)
+            .collect();
+        assert_eq!(f, ["users.email"]);
     }
 
     #[test]
