@@ -659,35 +659,10 @@ pub fn run(
         &replication_before,
         &db.replication()?,
     ));
-    let unmodelled_after = db.unmodelled()?;
-    for key in unmodelled_before
-        .keys()
-        .chain(unmodelled_after.keys())
-        .collect::<BTreeSet<_>>()
-    {
-        let what = match (unmodelled_before.get(key), unmodelled_after.get(key)) {
-            (Some(was), Some(now)) if was == now => continue,
-            (None, _) => "added",
-            (_, None) => "removed",
-            _ => "changed",
-        };
-        // The tests connect as the sandbox's superuser, which row-level security never restricts.
-        let judged = if ["policy ", "row-level security "]
-            .iter()
-            .any(|p| key.starts_with(p))
-        {
-            "and the tests connect as a superuser, which no policy restricts: unless they switch to another role, \
-             not judged by the base version's tests either"
-        } else {
-            "so only the base version's tests judged it"
-        };
-        findings.push(Finding::new(
-            "MG801",
-            Severity::Warning,
-            key.clone(),
-            format!("{what}; migate's schema model does not cover it, {judged}"),
-        ));
-    }
+    findings.extend(migate_core::unmodelled::changed(
+        &unmodelled_before,
+        &db.unmodelled()?,
+    ));
     let mut rows_after = project_keys(db.row_counts()?);
     // A table a view now stands in for (renamed behind it, MG101): its rows are what the running app reads through it.
     for v in after.objects().iter().filter(|o| o.kind() == Kind::View) {

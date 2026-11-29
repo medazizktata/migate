@@ -20,5 +20,6 @@ pub mod rows;
 pub mod rules;
 pub mod schema;
 pub mod sequence;
+pub mod unmodelled;
 
 pub use finding::{Finding, Severity};
