@@ -12,6 +12,11 @@ out_of_order = "block"
 # The history table keeps each migration's statements, but `migration up` does not compare them with the files.
 checksum = "none"
 
+[transaction]
+# The CLI runs each file in a transaction, unless the file has its own BEGIN and COMMIT or opts out.
+postgres = "own"
+opt_out = '--\s*pg-delta:\s*transaction=false'
+
 [history]
 kind = "full"
 query = "SELECT version FROM supabase_migrations.schema_migrations"

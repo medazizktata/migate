@@ -2089,6 +2089,62 @@ fn postgres_migrations_writing_more_log_than_the_data_is_mg413() {
 }
 
 #[test]
+fn postgres_a_commit_inside_the_tools_transaction_is_mg807() {
+    // dbmate runs each migrate:up section in a transaction; psql here stands in for it, recording versions the same way.
+    let dbmate = |second: &str| {
+        let r = Repo::new();
+        r.write(
+            "migate.toml",
+            &PG_TOML.replace("\"wrangler-d1\"", "\"dbmate\""),
+        );
+        r.write(
+            "apply.sh",
+            r#"set -e
+q() { psql -X -q -v ON_ERROR_STOP=1 -d "$DATABASE_URL" "$@"; }
+q -c "create table if not exists schema_migrations (version text primary key)"
+for f in migrations/*.sql; do
+  v=$(basename "$f"); v=${v%%_*}
+  [ -n "$(psql -X -A -t -d "$DATABASE_URL" -c "select 1 from schema_migrations where version = '$v'")" ] && continue
+  q -f "$f"
+  q -c "insert into schema_migrations (version) values ('$v')"
+done
+"#,
+        );
+        r.write("old_app.sh", PG_OLD_APP);
+        r.write(
+            "migrations/0001_init.sql",
+            "-- migrate:up\ncreate table users (id serial primary key, email text not null, legacy text);\n-- migrate:down\n",
+        );
+        r.commit("init");
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        r.write("migrations/0002_change.sql", second);
+        r.commit("change");
+        r
+    };
+    let body = "begin;\nalter table users add column note text;\ncommit;\n-- migrate:down\n";
+    let (code, out, err) = sandbox_check(&dbmate(&format!("-- migrate:up\n{body}")), &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("warning")
+            && l.contains("MG807")
+            && l.contains("0002_change.sql:4")
+            && l.contains("COMMIT ends the transaction dbmate runs this migration in")),
+        "{out}"
+    );
+    // Opted out of dbmate's transaction, or a tool that runs none: nothing to end.
+    let (_, out, err) = sandbox_check(
+        &dbmate(&format!("-- migrate:up transaction:false\n{body}")),
+        &[],
+    );
+    assert!(!out.contains("MG807"), "{out}{err}");
+    let (_, out, err) = sandbox_check(
+        &pg_repo("begin;\nalter table users add column note text;\ncommit;"),
+        &[],
+    );
+    assert!(!out.contains("MG807"), "{out}{err}");
+}
+
+#[test]
 fn postgres_attaching_or_detaching_a_partition_is_mg216() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create table events (at date not null, what text) partition by range (at);\n\

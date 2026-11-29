@@ -6,6 +6,7 @@ use std::fmt;
 
 use migate_core::ledger::MigratorChecksum;
 use migate_core::order::{Migration, OrderModel, OutOfOrder, Policy};
+use migate_core::transaction::{self, Wrapped};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -118,6 +119,34 @@ struct Journal {
     file: String,
 }
 
+/// How the tool runs a migration file on one engine: `file` in a transaction of its own, `run` in one transaction for
+/// every pending migration, `none` statement by statement, `own` in one unless the file ends a transaction itself.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum WrapName {
+    File,
+    Run,
+    None,
+    Own,
+}
+
+/// `[transaction]`: per engine; an engine left out is not known. `opt_out`, a regex: a file it matches runs outside
+/// the tool's transaction (dbmate's `transaction:false`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransactionDef {
+    postgres: Option<WrapName>,
+    sqlite: Option<WrapName>,
+    opt_out: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct Transaction {
+    postgres: Option<WrapName>,
+    sqlite: Option<WrapName>,
+    opt_out: Option<Regex>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum ChecksumName {
@@ -186,6 +215,7 @@ struct Def {
     history: History,
     migrate: Migrate,
     references: Option<ReferencesDef>,
+    transaction: Option<TransactionDef>,
 }
 
 /// Where the base version's code says it uses a column (MG212), for an ORM that keeps that knowledge in code.
@@ -263,6 +293,7 @@ pub struct Migrator {
     graph: Option<Graph>,
     policy: Policy,
     checksum: MigratorChecksum,
+    transaction: Option<Transaction>,
 }
 
 fn block() -> String {
@@ -359,6 +390,19 @@ impl Migrator {
             OrderName::SingleVersion => OrderModel::SingleVersion,
             OrderName::Graph => OrderModel::Graph,
         };
+        let transaction = match d.transaction {
+            Some(t) => Some(Transaction {
+                postgres: t.postgres,
+                sqlite: t.sqlite,
+                opt_out: t
+                    .opt_out
+                    .as_deref()
+                    .map(Regex::new)
+                    .transpose()
+                    .map_err(|e| Error(format!("{}: transaction.opt_out: {e}", d.id)))?,
+            }),
+            None => None,
+        };
         if let Some(name) = &d.migrate.files
             && files(name).next().is_none()
         {
@@ -385,7 +429,23 @@ impl Migrator {
                 ChecksumName::WholeFile => MigratorChecksum::WholeFile,
                 ChecksumName::None => MigratorChecksum::None,
             },
+            transaction,
         })
+    }
+
+    /// The transaction the tool runs `text`, a migration file, in on PostgreSQL (`postgres`) or SQLite. None when it
+    /// runs it in none, in the file's own, or the migrator's file does not say.
+    pub fn wrapped(&self, postgres: bool, text: &str) -> Option<Wrapped> {
+        let t = self.transaction.as_ref()?;
+        if t.opt_out.as_ref().is_some_and(|r| r.is_match(text)) {
+            return None;
+        }
+        match if postgres { t.postgres } else { t.sqlite }? {
+            WrapName::File => Some(Wrapped::EachFile),
+            WrapName::Run => Some(Wrapped::WholeRun),
+            WrapName::Own if transaction::ended(text).is_none() => Some(Wrapped::EachFile),
+            WrapName::Own | WrapName::None => None,
+        }
     }
 
     pub fn policy(&self) -> Policy {
@@ -813,6 +873,36 @@ mod tests {
                 version: s.to_string(),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_bundled_migrators_say_which_files_they_run_in_a_transaction() {
+        let tool = |id: &str| get(id).unwrap().unwrap();
+        let commits = "begin;\ncreate table a (x int);\ncommit;\n";
+        let plain = "create table a (x int);\n";
+        assert_eq!(
+            tool("dbmate").wrapped(true, commits),
+            Some(Wrapped::EachFile)
+        );
+        assert_eq!(
+            tool("dbmate").wrapped(false, commits),
+            Some(Wrapped::EachFile)
+        );
+        let opted_out = format!("-- migrate:up transaction:false\n{commits}-- migrate:down\n");
+        assert_eq!(tool("dbmate").wrapped(true, &opted_out), None);
+        assert_eq!(
+            tool("drizzle").wrapped(true, commits),
+            Some(Wrapped::WholeRun)
+        );
+        assert_eq!(tool("prisma").wrapped(true, commits), None);
+        // Supabase runs a file that ends a transaction itself outside its own.
+        assert_eq!(tool("supabase").wrapped(true, commits), None);
+        assert_eq!(
+            tool("supabase").wrapped(true, plain),
+            Some(Wrapped::EachFile)
+        );
+        assert_eq!(tool("supabase").wrapped(false, plain), None);
+        assert_eq!(tool("wrangler-d1").wrapped(false, commits), None);
     }
 
     #[test]

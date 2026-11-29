@@ -106,6 +106,10 @@ A SQL migration that empties a table outright (a `DELETE` with no `WHERE`, also 
 error from its text (MG107), rows or not, in a check with a `[sandbox]` section; a table the same migration creates is
 exempt, and a marker accepts a deliberate emptying. So is an `UPDATE` with no `WHERE` that sets a column the base
 version had to one literal in every row; a backfill of a column the change adds, or a value computed per row, passes.
+A SQL migration whose top-level `COMMIT` (or `END`, `ROLLBACK`) ends the transaction its tool runs it in is a warning
+(MG807): a statement failing after it leaves the migration half applied. Each tool's data file says how it wraps a
+migration (`[transaction]`: each file, the whole run, none, or the file's own) and how a file opts out (dbmate's
+`transaction:false`).
 On PostgreSQL, a sequence the migrations set at or below the largest value its column holds (a `RESTART`, a `setval`)
 is an error (MG604), when the sandbox's database holds rows there.
 A table made `UNLOGGED` is an error (MG215): a crash empties it, and replicas never get its rows.

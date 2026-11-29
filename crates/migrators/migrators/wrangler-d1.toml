@@ -9,6 +9,8 @@ out_of_order = "warn"
 duplicate_versions = "warn"
 checksum = "none"
 
+# No [transaction]: D1 refuses BEGIN and COMMIT outright, so a file holding one fails rather than half applies.
+
 [history]
 kind = "full"
 query = "SELECT name FROM d1_migrations"

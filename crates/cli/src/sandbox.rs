@@ -269,6 +269,17 @@ pub fn run(
     too_new.extend(migate_core::emptied::deleted_all(&added, |t| {
         host_table(t.rsplit('.').next().unwrap_or(t))
     }));
+    // A COMMIT that ends the transaction the migration tool runs the file in (MG807).
+    let postgres = matches!(cfg.engine, Engine::Postgres);
+    too_new.extend(
+        added
+            .iter()
+            .filter(|(p, _)| p.ends_with(".sql"))
+            .filter_map(|(p, text)| {
+                let wrapped = migrator.wrapped(postgres, text)?;
+                migate_core::transaction::committed_early(p, text, wrapped, &migrator.name)
+            }),
+    );
     let (mut markers, mut bad_markers) = (Vec::new(), Vec::new());
     for (path, text) in &added {
         let (m, bad) = contract::parse(path, text);

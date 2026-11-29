@@ -9,6 +9,12 @@ order = "timestamp-prefix"
 out_of_order = "warn"
 checksum = "none"
 
+[transaction]
+# dbmate runs each migrate:up section in a transaction, unless its marker says `transaction:false`.
+postgres = "file"
+sqlite = "file"
+opt_out = '(?m)^--\s*migrate:up\b[^\n]*\btransaction:false'
+
 [history]
 kind = "full"
 query = "SELECT version FROM schema_migrations"

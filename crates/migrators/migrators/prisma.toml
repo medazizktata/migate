@@ -10,6 +10,11 @@ duplicate_versions = "warn"
 # Prisma stores a checksum but `migrate deploy` only warns on an edit (docs/research/validation.md).
 checksum = "none"
 
+[transaction]
+# Prisma 7.4 and later run a migration statement by statement, without a transaction.
+postgres = "none"
+sqlite = "none"
+
 [history]
 kind = "full"
 query = "SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL"

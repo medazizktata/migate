@@ -366,6 +366,12 @@ pub const RULES: &[Rule] = &[
         axes: "",
     },
     Rule {
+        id: "MG807",
+        name: "migration-ends-its-transaction",
+        description: "A SQL migration ends, with a top-level COMMIT (or END, ROLLBACK), the transaction its migration tool runs it in. What came before is then permanent: a statement failing after it leaves the migration half applied, and the tool records it as failed or not at all. Read from the file's text, for the tools whose definition says how they wrap a migration (each file, or the whole run), unless the file opts out the tool's way.",
+        axes: "",
+    },
+    Rule {
         id: "MG810",
         name: "old-version-tests-fail",
         description: "The base version's tests fail against the migrated database. The version still running in production would break when this deploys.",
@@ -416,7 +422,7 @@ mod tests {
         // The rules the core's modules emit outside the classifier, which lists its own.
         for id in [
             "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007", "MG104", "MG105",
-            "MG106", "MG213", "MG216", "MG214", "MG412", "MG413", "MG604", "MG801",
+            "MG106", "MG213", "MG216", "MG214", "MG412", "MG413", "MG604", "MG801", "MG807",
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }

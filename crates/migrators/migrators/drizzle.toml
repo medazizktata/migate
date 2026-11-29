@@ -18,6 +18,12 @@ entries = "entries"
 id = "tag"
 version = "when"
 file = "../{id}.sql"
+
+[transaction]
+# drizzle-kit migrate runs every pending migration in one transaction.
+postgres = "run"
+sqlite = "run"
+
 [history]
 kind = "full"
 # Postgres keeps it in the drizzle schema (drizzle.__drizzle_migrations); SQLite and D1 in the main database.

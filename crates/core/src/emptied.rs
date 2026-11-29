@@ -6,14 +6,14 @@ use crate::schema::{Kind, Snapshot};
 use crate::{Finding, Severity};
 
 #[derive(Debug, Clone, PartialEq)]
-enum Tok {
+pub(crate) enum Tok {
     Word(String),
     Name(String),
     Punct(char),
 }
 
 impl Tok {
-    fn is(&self, kw: &str) -> bool {
+    pub(crate) fn is(&self, kw: &str) -> bool {
         matches!(self, Tok::Word(w) if w.eq_ignore_ascii_case(kw))
     }
 
@@ -226,7 +226,7 @@ fn plain(name: &str) -> String {
 /// Top-level statements, each token with its line and its parenthesis depth. In a `CREATE` statement a `BEGIN` opens
 /// a body (a SQLite trigger, a SQL-standard function) whose `;`s do not end the statement; `CASE` and `BEGIN` nest
 /// inside it and `END` closes one level.
-fn statements(tokens: &[(u32, Tok)]) -> Vec<Vec<(u32, Tok, usize)>> {
+pub(crate) fn statements(tokens: &[(u32, Tok)]) -> Vec<Vec<(u32, Tok, usize)>> {
     let (mut out, mut current) = (Vec::new(), Vec::new());
     let (mut depth, mut body) = (0usize, 0usize);
     for (line, t) in tokens {
@@ -255,7 +255,7 @@ fn statements(tokens: &[(u32, Tok)]) -> Vec<Vec<(u32, Tok, usize)>> {
 }
 
 /// Words, quoted names and punctuation with their line; comments, strings and dollar-quoted text are dropped.
-fn lex(sql: &str) -> Vec<(u32, Tok)> {
+pub(crate) fn lex(sql: &str) -> Vec<(u32, Tok)> {
     let c: Vec<char> = sql.chars().collect();
     let (mut i, mut line, mut out) = (0usize, 1u32, Vec::new());
     let ident = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$';
