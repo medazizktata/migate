@@ -308,7 +308,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG603",
         name: "drop-sequence",
-        description: "A sequence was dropped. The running app may still take values from it.",
+        description: "A sequence was dropped. The running app may still take values from it. A warning when it belonged to a column the same change makes an identity: inserts no longer need it, and code that names it breaks only if the identity's own sequence has another name.",
         axes: "B",
     },
     Rule {

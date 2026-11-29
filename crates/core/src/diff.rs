@@ -223,8 +223,46 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
                 ));
             }
         }
+        if let Change::Dropped(o) = change
+            && let Some(column) = now_identity(o, changes)
+        {
+            for f in &mut out[start..] {
+                f.severity = Severity::Warning;
+                f.message.push_str(&format!(
+                    "; it belonged to {}.{}, now an identity column, so the running app's inserts no longer need it; \
+                     code that names it (nextval, setval, an ORM resetting the key's sequence) breaks unless the \
+                     identity's own sequence took the same name",
+                    column.parent.as_deref().unwrap_or_default(),
+                    column.name
+                ));
+            }
+        }
     }
     out
+}
+
+/// The column that owned `dropped`, a sequence, when the same change makes that column an identity: a serial column
+/// turned into an identity drops its sequence, and the identity's own one takes over the defaults.
+fn now_identity<'a>(dropped: &Object, changes: &[Change<'a>]) -> Option<&'a Object> {
+    let Detail::Sequence {
+        owned_by: Some(owner),
+        ..
+    } = &dropped.detail
+    else {
+        return None;
+    };
+    let (table, column) = owner.split_once('.')?;
+    changes.iter().find_map(|c| match c {
+        Change::Changed { head, .. }
+            if head.namespace == dropped.namespace
+                && head.parent.as_deref() == Some(table)
+                && head.name == column
+                && matches!(&head.detail, Detail::Column(c) if c.identity) =>
+        {
+            Some(*head)
+        }
+        _ => None,
+    })
 }
 
 /// The table `dropped` was renamed to, when a view under its old name stands in for it: the same change adds a table
@@ -1583,6 +1621,47 @@ mod tests {
             .map(|x| (x.rule, x.severity))
             .collect();
         assert_eq!(got, [("MG505", Severity::Note)]);
+    }
+
+    #[test]
+    fn a_serial_turned_identity_drops_its_sequence_with_a_warning() {
+        let seq = |owner: &str| {
+            top(
+                "t_id_seq",
+                Detail::Sequence {
+                    data_type: "integer".into(),
+                    owned_by: Some(owner.into()),
+                },
+            )
+        };
+        let id = |identity: bool| {
+            let mut o = column("id", 1, text(), false, None);
+            let Detail::Column(c) = &mut o.detail else {
+                unreachable!()
+            };
+            c.identity = identity;
+            o
+        };
+        let found = |owner: &str, now: &Object| {
+            let (was, owned) = (id(false), seq(owner));
+            classify(&[
+                Change::Dropped(&owned),
+                Change::Changed {
+                    base: &was,
+                    head: now,
+                },
+            ])
+            .into_iter()
+            .filter(|f| f.rule == "MG603")
+            .map(|f| f.severity)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(found("t.id", &id(true)), [Severity::Warning]);
+        // Owned by another column, or the column did not become an identity: the sequence is simply gone.
+        assert_eq!(found("t.other", &id(true)), [Severity::Error]);
+        let mut moved = id(false);
+        moved.detail = column("id", 2, text(), false, None).detail;
+        assert_eq!(found("t.id", &moved), [Severity::Error]);
     }
 
     #[test]
