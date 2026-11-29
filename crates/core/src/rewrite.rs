@@ -9,8 +9,8 @@ use crate::{Finding, Severity};
 /// `storage_*` maps `namespace.table` to its files and its indexes', `name=file` joined by commas (empty maps for an
 /// engine that does not tell). A table kept its storage when no table or index there before and after got a new file;
 /// a new index is not a rewrite. A kept table turns MG206's type change and MG208's new generated column into notes.
-/// Not a new collation, which changes how values sort and compare, nor an existing column made an identity or losing
-/// its expression, which changes what the running app's writes do; and not timestamp to timestamptz, which is in place
+/// Not a new collation, which changes how values sort and compare, nor a column made GENERATED ALWAYS AS IDENTITY,
+/// which refuses the running app's explicit values; and not timestamp to timestamptz, which is in place
 /// only in a UTC session, unless `zone_given` (the migration or the project's settings give the session's zone). A
 /// rewritten table that no type change or emptying explains is MG412.
 pub fn judge(
@@ -58,7 +58,7 @@ pub fn judge(
         .iter_mut()
         .filter(|f| matches!(f.rule, "MG206" | "MG208") && f.severity == Severity::Warning)
         .filter(|f| !(f.rule == "MG206" && f.message.starts_with("collation")))
-        .filter(|f| !(f.rule == "MG208" && column(before, &f.object).is_some()))
+        .filter(|f| !(f.rule == "MG208" && f.message.starts_with("now GENERATED ALWAYS")))
     {
         let table = f.object.rsplit_once('.').map_or("", |(t, _)| t);
         let zoned = column(before, &f.object)
@@ -77,7 +77,7 @@ pub fn judge(
     }
     for table in rewritten {
         let explained = findings.iter().any(|f| {
-            matches!(f.rule, "MG206" | "MG208" | "MG107")
+            matches!(f.rule, "MG206" | "MG208" | "MG217" | "MG107")
                 && (f.object == *table || f.object.starts_with(&format!("{table}.")))
         });
         if !explained {
@@ -135,6 +135,7 @@ mod tests {
                     default: None,
                     generated: None,
                     identity: false,
+                    identity_always: false,
                     collation: None,
                 }),
             });
@@ -221,10 +222,14 @@ mod tests {
             ),
             [("MG206", Severity::Warning)]
         );
-        // MG208 on a column the table had: an identity or a dropped expression. On a new column: in place.
+        // An identity that refuses given values. Any other MG208 kept in place is a note.
         assert_eq!(
             judged(
-                vec![warn("MG208", "public.t.c", "identity changed")],
+                vec![warn(
+                    "MG208",
+                    "public.t.c",
+                    "now GENERATED ALWAYS AS IDENTITY: ..."
+                )],
                 "t=1",
                 "t=1",
                 &same,

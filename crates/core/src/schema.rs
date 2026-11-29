@@ -117,6 +117,9 @@ pub struct Column {
     /// An identity or autoincrement column.
     #[serde(default)]
     pub identity: bool,
+    /// An identity that refuses a value given on insert (`GENERATED ALWAYS AS IDENTITY`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub identity_always: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collation: Option<String>,
 }
@@ -491,6 +494,7 @@ mod tests {
                 default: None,
                 generated: None,
                 identity: false,
+                identity_always: false,
                 collation: None,
             }),
         }

@@ -13,10 +13,10 @@ use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily
 use crate::{Finding, Severity};
 
 /// Every rule [`classify`] can emit.
-pub const EMITTED: [&str; 24] = [
-    "MG101", "MG215", "MG201", "MG203", "MG204", "MG205", "MG206", "MG207", "MG208", "MG209",
-    "MG210", "MG301", "MG302", "MG303", "MG304", "MG305", "MG402", "MG501", "MG502", "MG503",
-    "MG504", "MG505", "MG601", "MG603",
+pub const EMITTED: [&str; 25] = [
+    "MG101", "MG215", "MG217", "MG201", "MG203", "MG204", "MG205", "MG206", "MG207", "MG208",
+    "MG209", "MG210", "MG301", "MG302", "MG303", "MG304", "MG305", "MG402", "MG501", "MG502",
+    "MG503", "MG504", "MG505", "MG601", "MG603",
 ];
 
 /// One object that differs between the base and head snapshots.
@@ -538,15 +538,19 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
                 );
             }
             if a.collation != b.collation {
+                let name = |c: &Option<String>| c.as_deref().map_or("the default".into(), |c| format!("\"{c}\""));
                 emit(
                     "MG206",
                     format!(
-                        "collation changed from {:?} to {:?}",
-                        a.collation, b.collation
+                        "collation changed from {} to {}: how the running app's queries sort and compare it changes",
+                        name(&a.collation),
+                        name(&b.collation)
                     ),
                 );
             }
             match (&a.default, &b.default) {
+                // An identity or a generated expression fills the column in its place: MG208 and MG217 judge that.
+                (Some(_), None) if b.identity || b.generated.is_some() => {}
                 (Some(d), None) => emit("MG207", format!("default {d} dropped")),
                 (Some(x), Some(y)) if x != y => {
                     emit("MG209", format!("default changed from {x} to {y}"))
@@ -557,8 +561,35 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
                 }
                 _ => {}
             }
-            if a.generated != b.generated || a.identity != b.identity {
-                emit("MG208", "generated expression or identity changed".into());
+            match (&a.generated, &b.generated) {
+                (Some(g), None) => emit(
+                    "MG217",
+                    format!(
+                        "generated expression {} dropped: the running app never writes this column, so the rows it \
+                         inserts now hold {}",
+                        g.expression,
+                        b.default.as_deref().unwrap_or("NULL")
+                    ),
+                ),
+                (None, Some(_)) => emit(
+                    "MG217",
+                    "now a generated column: the running app's inserts and updates that write it fail".into(),
+                ),
+                (x, y) if x != y => emit("MG208", "generated expression changed".into()),
+                _ => {}
+            }
+            if !a.identity_always && b.identity_always {
+                emit(
+                    "MG208",
+                    "now GENERATED ALWAYS AS IDENTITY: the running app's inserts that give it a value fail".into(),
+                );
+            } else if a.identity && !b.identity && a.default.is_none() && b.default.is_none() {
+                emit(
+                    "MG217",
+                    "no longer an identity: the running app's inserts that leave it out now store NULL or fail".into(),
+                );
+            } else if !a.identity && b.identity {
+                emit("MG208", "now an identity column".into());
             }
         }
         (Detail::PrimaryKey { columns }, _) => emit(
@@ -752,6 +783,7 @@ mod tests {
                 default: default.map(Into::into),
                 generated: None,
                 identity: false,
+                identity_always: false,
                 collation: None,
             }),
         }
@@ -870,6 +902,107 @@ mod tests {
             });
         }
         c
+    }
+
+    fn filled(name: &str, default: Option<&str>, identity: bool, always: bool) -> Object {
+        let mut c = column(
+            name,
+            2,
+            ty("integer", TypeFamily::Integer, None, None, None),
+            false,
+            default,
+        );
+        if let Detail::Column(col) = &mut c.detail {
+            (col.identity, col.identity_always) = (identity, always);
+        }
+        c
+    }
+
+    fn messages_between(base: Vec<Object>, head: Vec<Object>) -> Vec<(&'static str, String)> {
+        classify(&diff(&snap(base), &snap(head)))
+            .into_iter()
+            .map(|f| (f.rule, f.message))
+            .collect()
+    }
+
+    #[test]
+    fn a_column_the_database_stops_or_starts_filling_is_mg217() {
+        let b = base_objects;
+        assert_eq!(
+            messages_between(with(b(), generated("upper(a)")), with(b(), column("g", 2, text(), true, None))),
+            [(
+                "MG217",
+                "generated expression upper(a) dropped: the running app never writes this column, so the rows it \
+                 inserts now hold NULL"
+                    .into()
+            )]
+        );
+        assert_eq!(
+            rules_between(
+                with(b(), column("g", 2, text(), true, None)),
+                with(b(), generated("upper(a)"))
+            ),
+            ["MG217"]
+        );
+        let identity = || with(b(), filled("n", None, true, false));
+        assert_eq!(
+            rules_between(identity(), with(b(), filled("n", None, false, false))),
+            ["MG217"]
+        );
+        // An identity replaced by a default still fills the column.
+        assert!(
+            rules_between(identity(), with(b(), filled("n", Some("0"), false, false))).is_empty()
+        );
+    }
+
+    #[test]
+    fn an_identity_only_breaks_the_running_app_when_it_refuses_given_values() {
+        let b = base_objects;
+        let serial = || {
+            with(
+                b(),
+                filled("n", Some("nextval('t_n_seq'::regclass)"), true, false),
+            )
+        };
+        // serial to an identity drops the sequence's default, and the identity fills the column in its place.
+        assert!(rules_between(serial(), with(b(), filled("n", None, true, false))).is_empty());
+        assert_eq!(
+            messages_between(serial(), with(b(), filled("n", None, true, true))),
+            [(
+                "MG208",
+                "now GENERATED ALWAYS AS IDENTITY: the running app's inserts that give it a value fail".into()
+            )]
+        );
+        assert_eq!(
+            rules_between(
+                with(b(), filled("n", None, false, false)),
+                with(b(), filled("n", None, true, false))
+            ),
+            ["MG208"]
+        );
+        // serial losing its default without an identity is MG207 alone.
+        assert_eq!(
+            rules_between(serial(), with(b(), filled("n", None, false, false))),
+            ["MG207"]
+        );
+    }
+
+    #[test]
+    fn a_new_collation_names_both_and_says_what_changes() {
+        let b = base_objects;
+        let mut collated = column("a", 1, text(), true, Some("'x'"));
+        if let Detail::Column(c) = &mut collated.detail {
+            c.collation = Some("NOCASE".into());
+        }
+        assert_eq!(
+            messages_between(b(), with(b(), collated)),
+            [(
+                "MG206",
+                "collation changed from the default to \"NOCASE\": how the running app's queries sort and compare it \
+                 changes"
+                    .into()
+            )]
+        );
     }
 
     struct Case {
@@ -1209,6 +1342,12 @@ mod tests {
                 base: b(),
                 bad: with(b(), collated("NOCASE")),
                 good: b(),
+            },
+            Case {
+                rule: "MG217",
+                base: with(b(), generated("upper(a)")),
+                bad: with(b(), column("g", 2, text(), true, None)),
+                good: with(b(), generated("upper(a)")),
             },
             Case {
                 rule: "MG208",

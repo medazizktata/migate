@@ -471,6 +471,7 @@ fn read_table(
                 generated,
                 identity: (*pk_pos > 0 && rowid_alias)
                     || from_text.is_some_and(|c| c.autoincrement),
+                identity_always: false,
                 collation: from_text.and_then(|c| c.collation.clone()),
             }),
         });

@@ -479,6 +479,7 @@ mod tests {
                 default: None,
                 generated: None,
                 identity: false,
+                identity_always: false,
                 collation: None,
             }),
         };

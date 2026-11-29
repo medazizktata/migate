@@ -226,6 +226,11 @@ scan of its rows, and detaching one is a warning, since queries on the parent no
 A type change PostgreSQL makes in place (`varchar` to `text`, a wider `numeric`) is a note, not MG206's warning: the
 sandbox sees the table and its indexes keep their storage. `timestamp` to `timestamptz` is in place only in a UTC
 session, so it stays a warning unless the migration sets its zone or `settings` gives production's (`timezone = "UTC"`).
+A new collation stays a warning too: the running app's queries sort and compare the column differently.
+A column the database stops or starts filling is an error (MG217): a generated expression or an identity dropped
+leaves the running app's inserts storing NULL, and a column made generated refuses its writes. A column made
+`GENERATED ALWAYS AS IDENTITY` is a warning (MG208), since the running app's inserts that give it a value fail;
+`BY DEFAULT`, and serial turned into an identity, are not.
 Where [Squawk](https://squawkhq.com) is installed, migate runs it on the SQL migrations a change adds, with the
 project's `.squawk.toml` and `target_version`, and reports what it finds as MG820 under Squawk's own rule names; its
 timeout rules are left to MG411. A project with no `.squawk.toml` also goes without `prefer-robust-stmts` and the rules

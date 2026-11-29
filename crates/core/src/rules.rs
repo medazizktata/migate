@@ -162,6 +162,12 @@ pub const RULES: &[Rule] = &[
         axes: "",
     },
     Rule {
+        id: "MG217",
+        name: "column-fill-changed",
+        description: "A column stopped or started being filled by the database. Its generated expression or its identity was dropped: the running app never writes it, so the rows it inserts now hold NULL (or fail on NOT NULL). Or it became a generated column: the running app's inserts and updates that write it fail.",
+        axes: "B",
+    },
+    Rule {
         id: "MG203",
         name: "add-required-column-without-default",
         description: "A NOT NULL column without a default was added. Inserts from the running app, which does not know the column, fail; on a table with rows the migration itself can fail.",
@@ -182,7 +188,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG206",
         name: "change-type",
-        description: "A column's type or collation changed without narrowing. It can rewrite the table. A note on PostgreSQL when the sandbox saw the table and its indexes keep their storage; timestamp to timestamptz stays a warning unless the migration or `settings` gives the session's zone, which decides it.",
+        description: "A column's type or collation changed without narrowing. It can rewrite the table. A new collation changes how the running app's queries sort and compare the column, so it stays a warning. A note on PostgreSQL when the sandbox saw the table and its indexes keep their storage; timestamp to timestamptz stays a warning unless the migration or `settings` gives the session's zone, which decides it.",
         axes: "L",
     },
     Rule {
@@ -194,7 +200,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG208",
         name: "change-generated-or-identity",
-        description: "A generated or identity column was added or changed. It can rewrite the table. A note on PostgreSQL when the sandbox saw the table and its indexes keep their storage (a virtual generated column).",
+        description: "A generated or identity column was added, a generated expression changed, or a column made an identity. It can rewrite the table. A note on PostgreSQL when the sandbox saw the table and its indexes keep their storage (a virtual generated column), except a column made GENERATED ALWAYS AS IDENTITY: the running app's inserts that give it a value fail. A column that stops or starts being filled by the database is MG217.",
         axes: "L",
     },
     Rule {

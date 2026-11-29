@@ -260,6 +260,10 @@
               "type": "boolean",
               "default": false
             },
+            "identity_always": {
+              "description": "An identity that refuses a value given on insert (`GENERATED ALWAYS AS IDENTITY`).",
+              "type": "boolean"
+            },
             "kind": {
               "type": "string",
               "const": "column"

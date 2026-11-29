@@ -1102,6 +1102,7 @@ pub fn snapshot(bin: &Path, url: &str) -> Result<Snapshot, String> {
                 default,
                 generated,
                 identity: !s(r, "ident").is_empty() || serial,
+                identity_always: s(r, "ident") == "a",
                 collation: opt(r, "collation"),
             }),
         ));
