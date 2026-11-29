@@ -224,6 +224,6 @@ planned before large-database support is claimed.
 | The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19 (partitions and extension objects skipped) |
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
 | The pre-boot runner, the read-only production counts, rehearsal, PR comment | planned (backlog) |
-| First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`) |
+| First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`): a binary for x86-64 Linux; no npm, pip, Homebrew or GitHub Action package yet |
 
 Name: migate. Licence: Apache-2.0. Language: Rust.
