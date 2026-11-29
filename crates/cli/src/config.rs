@@ -106,6 +106,10 @@ pub struct Sandbox {
     /// would (a lock timeout set there counts for MG411).
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
+    /// A PostgreSQL image to run the throwaway database from instead of the machine's own server
+    /// (`supabase/postgres:17.6.1.064`), through the `docker` command: its extensions, roles and exact version, as
+    /// production has them. The project's commands connect as `postgres`.
+    pub image: Option<String>,
     /// A folder (relative to the repository root) to keep every command's full output in, one file per step, since
     /// the run's own folder is removed when it ends. For CI, upload it as an artifact.
     pub keep_output: Option<String>,

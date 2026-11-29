@@ -41,12 +41,26 @@ const DATABASE: &str = "migate";
 /// real migrations name it (`GRANT ... TO postgres`, `ALTER DEFAULT PRIVILEGES FOR ROLE postgres`).
 const USER: &str = "postgres";
 
-/// A throwaway Postgres: a fresh cluster in `dir`, served on a free local port until dropped.
+/// The file in a run's folder that names its container, written before the container exists.
+const CONTAINER: &str = "container";
+
+/// A throwaway Postgres: a fresh cluster in `dir`, or a container from an image, served on a free local port until
+/// dropped.
 #[derive(Debug)]
 pub struct Server {
     bin: PathBuf,
+    /// migate's own connection, as a superuser.
     url: String,
-    child: Child,
+    /// The project's commands' connection (`{url}`): the same, except in an image whose `postgres` is not a superuser.
+    project_url: String,
+    process: Process,
+}
+
+#[derive(Debug)]
+enum Process {
+    Local(Child),
+    /// The container's name.
+    Container(String),
 }
 
 impl Server {
@@ -152,12 +166,26 @@ impl Server {
                 .stderr(log);
             let child = spawn(&mut command).map_err(|e| format!("cannot start postgres: {e}"))?;
             let admin = format!("postgresql://{USER}:{password}@127.0.0.1:{port}/postgres");
+            let url = format!("postgresql://{USER}:{password}@127.0.0.1:{port}/{DATABASE}");
             let mut server = Server {
-                url: format!("postgresql://{USER}:{password}@127.0.0.1:{port}/{DATABASE}"),
+                project_url: url.clone(),
+                url,
                 bin: bin.clone(),
-                child,
+                process: Process::Local(child),
             };
-            match server.wait_ready(&admin, &log_path) {
+            let exited = |p: &mut Process| {
+                let Process::Local(child) = p else {
+                    return None;
+                };
+                let status = child.try_wait().ok()??;
+                let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+                let tail: Vec<&str> = log.lines().rev().take(5).collect();
+                Some(format!(
+                    "the throwaway postgres exited at start ({status}):\n{}",
+                    tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+                ))
+            };
+            match server.wait_ready(&admin, Duration::from_secs(30), exited) {
                 Ok(()) => break (server, admin),
                 // The port is free only until postgres binds it: another process (often an outgoing connection's local
                 // port) can take it first, and the server exits at once. Another port then.
@@ -175,32 +203,149 @@ impl Server {
         Ok(server)
     }
 
-    /// Wait until the server started accepts connections.
-    fn wait_ready(&mut self, admin: &str, log_path: &Path) -> Result<(), String> {
-        let deadline = Instant::now() + Duration::from_secs(30);
+    /// A throwaway server from `image`, through the `docker` command (podman, Colima and OrbStack provide one), on a
+    /// free local port until dropped. The image's own configuration is kept, so its preloaded extensions load; the
+    /// `settings` apply to its database instead (`ALTER DATABASE ... SET`). migate reads as the image's superuser
+    /// (`POSTGRES_USER`); the project's commands connect as `postgres`, which an image such as Supabase's makes a
+    /// non-superuser. The client programs (`psql`) are the machine's own, found as for [`Server::start`].
+    pub fn container(
+        dir: &Path,
+        image: &str,
+        install_dirs: &[String],
+        settings: &BTreeMap<String, String>,
+    ) -> Result<Server, String> {
+        let bin = bindir(None, install_dirs)?;
+        let inspect = || {
+            docker(&[
+                "image",
+                "inspect",
+                "--format",
+                "{{range .Config.Env}}{{println .}}{{end}}",
+                image,
+            ])
+        };
+        let env = match inspect() {
+            Ok(env) => env,
+            Err(_) => {
+                eprintln!("migate: pulling {image}");
+                docker(&["pull", "--quiet", image])?;
+                inspect()?
+            }
+        };
+        let var = |name: &str| {
+            env.lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+                .map(str::to_string)
+        };
+        // The official image's defaults: `postgres`, and a database named after the user.
+        let superuser = var("POSTGRES_USER").unwrap_or_else(|| USER.into());
+        let database = var("POSTGRES_DB").unwrap_or_else(|| superuser.clone());
+        let password = random_password()?;
+        let name = format!(
+            "migate-{}-{}",
+            std::process::id(),
+            &random_password()?[..12]
+        );
+        // Named before it exists, so that a run stopped from here on still removes it (`stop_left_server`).
+        let record = dir.join(CONTAINER);
+        std::fs::write(&record, &name).map_err(|e| format!("{}: {e}", record.display()))?;
+        let mut server = Server {
+            bin,
+            url: String::new(),
+            project_url: String::new(),
+            process: Process::Container(name.clone()),
+        };
+        // shortcut: the ~1 s `docker run` takes to create the container is not covered by an interrupt arriving
+        // through SIGTERM to migate alone (Ctrl-C reaches docker too); a label lets `docker ps -a --filter
+        // label=migate` find one left.
+        docker(&[
+            "run",
+            "--detach",
+            "--name",
+            &name,
+            "--label",
+            "migate=sandbox",
+            "--env",
+            &format!("POSTGRES_PASSWORD={password}"),
+            "--publish",
+            "127.0.0.1::5432",
+            image,
+        ])?;
+        let published = docker(&["port", &name, "5432/tcp"])?;
+        let port = published
+            .lines()
+            .find_map(|l| l.strip_prefix("127.0.0.1:"))
+            .ok_or_else(|| format!("docker port {name}: no local port in `{published}`"))?;
+        let at = |user: &str| format!("postgresql://{user}:{password}@127.0.0.1:{port}/{database}");
+        server.url = at(&superuser);
+        server.project_url = at(USER);
+        let admin = server.url.clone();
+        // An image runs its own set-up first (Supabase's, dozens of scripts) on a Unix socket only, then restarts.
+        server.wait_ready(&admin, Duration::from_secs(180), |_| {
+            let running = docker(&["inspect", "--format", "{{.State.Running}}", &name]);
+            (running.as_deref() == Ok("false")).then(|| {
+                let logs = Command::new("docker")
+                    .args(["logs", "--tail", "5", &name])
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned())
+                    .unwrap_or_default();
+                format!(
+                    "the container from {image} exited at start:\n{}",
+                    logs.trim()
+                )
+            })
+        })?;
+        for (key, value) in settings {
+            let quoted = |s: &str, q: char| format!("{q}{}{q}", s.replace(q, &format!("{q}{q}")));
+            psql(
+                &server.bin,
+                &admin,
+                &format!(
+                    "alter database {} set {} = {}",
+                    quoted(&database, '"'),
+                    quoted(key, '"'),
+                    quoted(value, '\'')
+                ),
+            )
+            .map_err(|e| {
+                format!("[sandbox] settings: {key} cannot be set on the image's database: {e}")
+            })?;
+        }
+        Ok(server)
+    }
+
+    /// Wait until the server started accepts connections, for up to `within`; `exited` says why when the server has
+    /// already stopped, which a server that failed at start (a busy port, a bad setting) has, so it is said at once.
+    fn wait_ready(
+        &mut self,
+        admin: &str,
+        within: Duration,
+        mut exited: impl FnMut(&mut Process) -> Option<String>,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + within;
         loop {
             if psql(&self.bin, admin, "select 1").is_ok() {
                 return Ok(());
             }
-            // A server that died (a busy port, a bad setting) will not come back: say why now, not in 30 s.
-            if let Ok(Some(status)) = self.child.try_wait() {
-                let log = std::fs::read_to_string(log_path).unwrap_or_default();
-                let tail: Vec<&str> = log.lines().rev().take(5).collect();
-                return Err(format!(
-                    "the throwaway postgres exited at start ({status}):\n{}",
-                    tail.into_iter().rev().collect::<Vec<_>>().join("\n")
-                ));
+            if let Some(why) = exited(&mut self.process) {
+                return Err(why);
             }
             if Instant::now() > deadline {
-                return Err("the throwaway postgres did not accept connections within 30 s".into());
+                return Err(format!(
+                    "the throwaway postgres did not accept connections within {} s",
+                    within.as_secs()
+                ));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
 
-    /// The server's process id (also its process group).
-    pub fn pid(&self) -> u32 {
-        self.child.id()
+    /// The server's process id (also its process group), when it runs as a local process.
+    pub fn pid(&self) -> Option<u32> {
+        match &self.process {
+            Process::Local(child) => Some(child.id()),
+            Process::Container(_) => None,
+        }
     }
 
     pub fn url(&self) -> &str {
@@ -223,13 +368,17 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        let child = match &mut self.process {
+            Process::Local(child) => child,
+            Process::Container(name) => return remove_container(name),
+        };
         // Exited already (at start): its pid may belong to another process by now.
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+        if matches!(child.try_wait(), Ok(Some(_))) {
             return;
         }
         // SIGINT is Postgres's fast shutdown, SIGQUIT its immediate one, which still frees the server's shared memory
         // segment; SIGKILL does not, and a few dozen such segments stop every PostgreSQL on macOS from starting.
-        let pid = self.child.id().to_string();
+        let pid = child.id().to_string();
         for (signal, seconds) in [("-INT", 10), ("-QUIT", 10)] {
             let _ = Command::new("kill")
                 .stderr(Stdio::null())
@@ -237,21 +386,50 @@ impl Drop for Server {
                 .status();
             let deadline = Instant::now() + Duration::from_secs(seconds);
             while Instant::now() < deadline {
-                if matches!(self.child.try_wait(), Ok(Some(_))) {
+                if matches!(child.try_wait(), Ok(Some(_))) {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
-/// Stop the server a killed run left running in `dir` (the folder [`Server::start`] was given), if any. Its data
-/// folder names the server's process id; that process is signalled only if it is still that very server, since
-/// process ids are reused.
+/// Remove a run's container and its anonymous data volume (the official image declares one), running or not.
+fn remove_container(name: &str) {
+    let _ = Command::new("docker")
+        .args(["rm", "--force", "--volumes", name])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// `docker` with `args`: its output, trimmed, or what it said on failing.
+fn docker(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("docker")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run docker (needed for [sandbox] image): {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "docker {} failed: {}",
+            args.first().unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Stop the server a killed run left running in `dir` (the folder [`Server::start`] or [`Server::container`] was
+/// given), if any. A container is removed by the name the run recorded. A local server's data folder names its process
+/// id; that process is signalled only if it is still that very server, since process ids are reused.
 pub fn stop_left_server(dir: &Path) {
+    if let Ok(name) = std::fs::read_to_string(dir.join(CONTAINER)) {
+        return remove_container(name.trim());
+    }
     let data = dir.join("pgdata");
     let Some(pid) = std::fs::read_to_string(data.join("postmaster.pid"))
         .ok()
@@ -297,7 +475,7 @@ pub fn stop_left_server(dir: &Path) {
 impl engine::Sandbox for Server {
     fn placeholders(&self) -> Vec<(&'static str, String)> {
         vec![
-            ("url", self.url.clone()),
+            ("url", self.project_url.clone()),
             ("psql", self.bin.join("psql").to_string_lossy().into_owned()),
         ]
     }

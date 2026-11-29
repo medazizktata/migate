@@ -346,7 +346,7 @@ fn a_dropped_server_is_gone() {
         &mut |c| c.spawn(),
     )
     .unwrap();
-    let pid = server.pid();
+    let pid = server.pid().unwrap();
     drop(server);
     let alive = Command::new("kill")
         .args(["-0", &pid.to_string()])
@@ -559,7 +559,7 @@ fn a_server_slow_to_stop_is_stopped_without_leaving_its_shared_memory() {
         .args(["-Ao", "pid=,ppid=,command="])
         .output()
         .unwrap();
-    let postmaster = server.pid().to_string();
+    let postmaster = server.pid().unwrap().to_string();
     let checkpointer = String::from_utf8_lossy(&ps.stdout)
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>())

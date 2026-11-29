@@ -214,6 +214,15 @@ install them for the sandbox's PostgreSQL), `wrappers`, and the daily partitions
 that inserts into it directly fails here). The migrations run as the sandbox's superuser `postgres`, where Supabase's
 `postgres` is not one, so a migration Supabase refuses for lack of a privilege can pass here.
 
+To run production's own image instead, name it: `image = "postgres:17.6"` under `[sandbox]` starts the throwaway
+database as a container through the `docker` command (podman, Colima and OrbStack provide one), pulling the image if
+it is missing, and removes the container when the run ends, is cancelled, passes its time limit, or, for a run killed
+outright, when the next run starts. The image's own configuration stays, so its preloaded extensions load; `settings`
+apply to its database (`ALTER DATABASE ... SET`), and one only a server restart can change is refused. migate reads
+the catalog as the image's superuser (its `POSTGRES_USER`); `{url}` connects as `postgres`, which Supabase's image
+(`supabase/postgres`) makes a non-superuser, as production does. `psql` is still the machine's own. Tested with the
+official `postgres` image; Supabase's image is not tested yet.
+
 The schema diff covers tables, columns, keys, constraints, indexes, views, triggers, routines, enums and sequences.
 Grants are compared too: a role that loses a privilege on an object still there is an error (MG211), since the base
 version fails there if it connects as that role. migate also watches the locks the migrations take: a statement that

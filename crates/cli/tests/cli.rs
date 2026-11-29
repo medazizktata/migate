@@ -2616,6 +2616,139 @@ fn the_next_run_stops_the_server_a_killed_run_left() {
     let _ = fs::remove_dir_all(&own_tmp);
 }
 
+/// The image the container tests run: on the machine they were written on already; another one pulls it.
+const PG_IMAGE: &str = "postgres:18";
+
+fn container_exists(name: &str) -> bool {
+    let out = Command::new("docker")
+        .args([
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            &format!("name=^{name}$"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "docker ps: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    !out.stdout.is_empty()
+}
+
+/// `PG_TOML` from `image`, its migrate command first copying the run's container name to `named`.
+fn image_toml(named: &std::path::Path, extra: &str) -> String {
+    PG_TOML.replace(
+        "migrate = \"sh apply.sh\"",
+        &format!(
+            "migrate = \"cat {{dir}}/container > {} && sh apply.sh\"",
+            named.display()
+        ),
+    ) + &format!("image = \"{PG_IMAGE}\"\n{extra}")
+}
+
+#[test]
+fn postgres_an_image_runs_the_sandbox_with_its_settings_then_goes() {
+    let r = pg_repo(
+        "do $$ begin if current_setting('lock_timeout') <> '5s' then raise 'lock_timeout is %', \
+         current_setting('lock_timeout'); end if; end $$;\nalter table users add column nickname text;",
+    );
+    let named = r.dir.join("container-name");
+    r.write(
+        "migate.toml",
+        &image_toml(&named, "settings = { lock_timeout = \"5s\" }\n"),
+    );
+    r.commit("image");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    let said = format!("{out}{err}");
+    // The image's build, not the machine's: Debian's packages name themselves in the version.
+    assert!(
+        said.contains("sandbox: postgres 18") && said.contains("Debian"),
+        "{said}"
+    );
+    let name = fs::read_to_string(&named).unwrap();
+    assert!(name.starts_with("migate-"), "{name}");
+    assert!(!container_exists(name.trim()), "{name} outlived the run");
+}
+
+#[test]
+fn postgres_an_images_container_goes_on_an_interrupt_the_time_limit_or_a_kill() {
+    for how in ["interrupt", "time limit", "kill"] {
+        let r = pg_repo("alter table users add column nickname text;");
+        let own_tmp = std::env::temp_dir().join(format!(
+            "migate-image-{}-{}",
+            std::process::id(),
+            how.replace(' ', "-")
+        ));
+        let _gone = Gone(own_tmp.clone());
+        fs::create_dir_all(&own_tmp).unwrap();
+        let (named, started) = (r.dir.join("container-name"), r.dir.join("started"));
+        let limit = if how == "time limit" {
+            "timeout = \"25s\"\n"
+        } else {
+            ""
+        };
+        r.write(
+            "slow.toml",
+            &image_toml(&named, limit).replace(
+                "test = \"sh old_app.sh\"",
+                &format!("test = \"touch {} && sleep 60\"", started.display()),
+            ),
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_migate"))
+            .current_dir(&r.dir)
+            .args(["check", "--config", "slow.toml"])
+            .env("TMPDIR", &own_tmp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..1200 {
+            if started.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(started.exists(), "{how}: the tests never started");
+        let name = fs::read_to_string(&named).unwrap();
+        let name = name.trim();
+        assert!(
+            container_exists(name),
+            "{how}: the container runs before (the precondition)"
+        );
+        if how == "kill" {
+            child.kill().unwrap(); // SIGKILL: no handler runs
+            child.wait().unwrap();
+            assert!(
+                container_exists(name),
+                "a killed run's container keeps running (the precondition)"
+            );
+            let (code, out, err) = sandbox_check(&r, &[("TMPDIR", &*own_tmp.to_string_lossy())]);
+            assert_eq!(code, 0, "{out}{err}");
+        } else {
+            if how == "interrupt" {
+                assert!(
+                    Command::new("kill")
+                        .args(["-TERM", &child.id().to_string()])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            let out = child.wait_with_output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(3), "{how}: {err}");
+            if how == "time limit" {
+                assert!(err.contains("time limit"), "{err}");
+            }
+        }
+        assert!(!container_exists(name), "{how}: {name} outlived the run");
+    }
+}
+
 #[test]
 fn postgres_migrations_may_name_the_postgres_role() {
     // Real projects grant to the superuser every default install and managed service has.

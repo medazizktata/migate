@@ -1261,6 +1261,10 @@ fn abort(why: &str) -> ! {
     for s in &l.servers {
         stop_server(*s);
     }
+    // A container is no process of migate's: the run's folder names it.
+    for d in &l.dirs {
+        engines::stop_left_behind(&d.join("db"));
+    }
     for (dir, root) in l.worktrees.drain(..) {
         remove_worktree(&root, &dir);
     }

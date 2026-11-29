@@ -21,17 +21,28 @@ pub fn start(
         Engine::Sqlite if !cfg.settings.is_empty() => {
             return Err("`settings` under [sandbox] apply to a PostgreSQL sandbox only".into());
         }
+        Engine::Sqlite if cfg.image.is_some() => {
+            return Err("`image` under [sandbox] applies to a PostgreSQL sandbox only".into());
+        }
         Engine::Sqlite => Box::new(migate_engine_sqlite::Throwaway::new(
             dir.join("sandbox.db"),
             database,
         )),
-        Engine::Postgres => Box::new(migate_engine_postgres::Server::start(
-            dir,
-            cfg.target_version.as_deref(),
-            &tools().postgres_bin_dirs,
-            &cfg.settings,
-            spawn,
-        )?),
+        Engine::Postgres => Box::new(match &cfg.image {
+            Some(image) => migate_engine_postgres::Server::container(
+                dir,
+                image,
+                &tools().postgres_bin_dirs,
+                &cfg.settings,
+            )?,
+            None => migate_engine_postgres::Server::start(
+                dir,
+                cfg.target_version.as_deref(),
+                &tools().postgres_bin_dirs,
+                &cfg.settings,
+                spawn,
+            )?,
+        }),
     })
 }
 
