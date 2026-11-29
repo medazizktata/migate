@@ -62,8 +62,8 @@ Wrangler reports a failure as a JSON object rather than rows, so the filter turn
 D1's `database_id` must be the real one: a committed placeholder reaches no database (Cloudflare error 7404).
 
 `migate check` always checks the migration files against the ledger and the order rules (no database needed). With a
-`[sandbox]` section in `migate.toml` it also migrates a throwaway SQLite database at the base branch and at HEAD, reports
-breaking schema changes, and runs the base version's tests against the migrated database:
+`[sandbox]` section in `migate.toml` it also migrates a throwaway SQLite or PostgreSQL database at the base branch and
+at HEAD, reports breaking schema changes, and runs the base version's tests against the migrated database:
 
 ```toml
 migrator = "drizzle"
@@ -126,11 +126,11 @@ The finding stays in the report as a note. A marker with no reason, one that mat
 several objects (`users.legacy` when two schemas each drop one: write `public.users.legacy`) is an error (MG901), and
 nothing accepts a failing old-version test.
 
-Triggers a migration adds or changes, disabling one included, are always errors (MG503, MG504): nothing migate can see proves the running app
-never writes what a new trigger refuses. Not the rows the database already holds, either: a migration that fills a new
-column and then requires it passes every stored row and refuses every insert from the old app. When stored rows would
-already be refused, the error says how many. Each trigger error prints the marker that accepts it, ready to copy; the
-reason is the reviewer's answer to the one question that matters:
+Triggers a migration adds or changes, disabling one included, are always errors (MG503, MG504): nothing migate can see
+proves the running app never writes what a new trigger refuses. Not the rows the database already holds, either: a
+migration that fills a new column and then requires it passes every stored row and refuses every insert from the old
+app. When stored rows would already be refused, the error says how many. Each trigger error prints the marker that
+accepts it, ready to copy; the reason is the reviewer's answer to the one question that matters:
 
 ```sql
 -- migate: contract add-trigger users.need_tenant -- the old app has sent a tenant on every insert since v41
@@ -216,27 +216,27 @@ version fails there if it connects as that role. migate also watches the locks t
 waits, with no `lock_timeout` or `statement_timeout` set, for a lock that holds up the app's writes on a table that
 already existed (`ALTER TABLE`, a plain `CREATE INDEX`, a new table referencing it) is a warning (MG411). Queued behind
 one long query, it would stall every query after it; set a timeout first and retry the deploy when it times out. A
-timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`.
-A table the migrations rewrote for a reason no other rule names (`VACUUM FULL`, `CLUSTER`, a column added with a
-volatile default such as `clock_timestamp()`) is a warning too (MG412): the sandbox sees its files replaced.
-Migrations that write at least half as much write-ahead log as the data the tables held (a backfill of every
-row, a rewrite, a delete) are a warning (MG413), once the tables hold 1 MB: replicas replay it all and fall behind.
-A table attached as a partition is not a drop: attaching is a warning when no `CHECK` lets PostgreSQL skip the
-scan of its rows, and detaching one is a warning, since queries on the parent no longer see its rows (MG216).
-A type change PostgreSQL makes in place (`varchar` to `text`, a wider `numeric`) is a note, not MG206's warning: the
-sandbox sees the table and its indexes keep their storage. `timestamp` to `timestamptz` is in place only in a UTC
-session, so it stays a warning unless the migration sets its zone or `settings` gives production's (`timezone = "UTC"`).
-A new collation stays a warning too: the running app's queries sort and compare the column differently.
-A column the database stops or starts filling is an error (MG217): a generated expression or an identity dropped
-leaves the running app's inserts storing NULL, and a column made generated refuses its writes. A column made
-`GENERATED ALWAYS AS IDENTITY` is a warning (MG208), since the running app's inserts that give it a value fail;
-`BY DEFAULT`, and serial turned into an identity, are not.
-Where [Squawk](https://squawkhq.com) is installed, migate runs it on the SQL migrations a change adds, with the
-project's `.squawk.toml` and `target_version`, and reports what it finds as MG820 under Squawk's own rule names; its
-timeout rules are left to MG411. A project with no `.squawk.toml` also goes without `prefer-robust-stmts` and the rules
-on changes the schema diff reports itself (`ban-drop-column`, `renaming-column`, `adding-required-field`). A change to anything else (a policy, a domain, an exclusion constraint, a partition and
-the like) is named as not checked (MG801): only the base version's tests judged it. Not even they judge row-level
-security: they connect as the sandbox's superuser, which no policy restricts, unless they switch to another role.
+timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`. A
+table the migrations rewrote for a reason no other rule names (`VACUUM FULL`, `CLUSTER`, a column added with a volatile
+default such as `clock_timestamp()`) is a warning too (MG412): the sandbox sees its files replaced. Migrations that
+write at least half as much write-ahead log as the data the tables held (a backfill of every row, a rewrite, a delete)
+are a warning (MG413), once the tables hold 1 MB: replicas replay it all and fall behind. A table attached as a
+partition is not a drop: attaching is a warning when no `CHECK` lets PostgreSQL skip the scan of its rows, and detaching
+one is a warning, since queries on the parent no longer see its rows (MG216). A type change PostgreSQL makes in place
+(`varchar` to `text`, a wider `numeric`) is a note, not MG206's warning: the sandbox sees the table and its indexes keep
+their storage. `timestamp` to `timestamptz` is in place only in a UTC session, so it stays a warning unless the
+migration sets its zone or `settings` gives production's (`timezone = "UTC"`). A new collation stays a warning too: the
+running app's queries sort and compare the column differently. A column the database stops or starts filling is an error
+(MG217): a generated expression or an identity dropped leaves the running app's inserts storing NULL, and a column made
+generated refuses its writes. A column made `GENERATED ALWAYS AS IDENTITY` is a warning (MG208), since the running app's
+inserts that give it a value fail; `BY DEFAULT`, and serial turned into an identity, are not. Where
+[Squawk](https://squawkhq.com) is installed, migate runs it on the SQL migrations a change adds, with the project's
+`.squawk.toml` and `target_version`, and reports what it finds as MG820 under Squawk's own rule names; its timeout rules
+are left to MG411. A project with no `.squawk.toml` also goes without `prefer-robust-stmts` and the rules on changes the
+schema diff reports itself (`ban-drop-column`, `renaming-column`, `adding-required-field`). A change to anything else (a
+policy, a domain, an exclusion constraint, a partition and the like) is named as not checked (MG801): only the base
+version's tests judged it. Not even they judge row-level security: they connect as the sandbox's superuser, which no
+policy restricts, unless they switch to another role.
 
 Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,
 `"15"` for PostgreSQL): a SQL migration using syntax that version lacks is an error (MG701), PostgreSQL runs on that
@@ -286,9 +286,10 @@ Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--fo
 - Rust is pinned in `rust-toolchain.toml` (1.93.1). `scripts/check.sh` and the pre-commit hook run on that toolchain
   whatever the PATH says (`scripts/pinned-toolchain.sh`): they put rustup's tools first and refuse a cargo, clippy or
   rustfmt of another build, since a newer clippy passes what CI's fails. `just doctor` shows what your shell resolves.
-- `just` lists the usual commands: `just check`, `just test`, `just lint`, `just fmt`. Run `just hooks` once per clone to
-  enable the hooks in `.githooks`: pre-commit (spelling for docs; format and clippy for the packages a change
-  touches; CI runs the tests and the full suite on the push) and commit-msg (the message rule in `CLAUDE.md`). Skip it if your global `core.hooksPath` already calls a repository's `.githooks`.
+- `just` lists the usual commands: `just check`, `just test`, `just lint`, `just fmt`. Run `just hooks` once per clone
+  to enable the hooks in `.githooks`: pre-commit (spelling for docs; format and clippy for the packages a change
+  touches; CI runs the tests and the full suite on the push) and commit-msg (the message rule in `CLAUDE.md`). Skip it
+  if your global `core.hooksPath` already calls a repository's `.githooks`.
 - The code follows `docs/architecture-decisions/0001-hexagonal-core.md`: a pure core, ports added only when needed.
 - `bash scripts/check.sh` runs the checks of CI's main job, on the same pinned toolchain: rustfmt, clippy (lints and
   type checks, `-D warnings`), rustdoc, tests, the core dependency rule, cargo-deny (advisories, licences, sources),
