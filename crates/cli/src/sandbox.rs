@@ -589,10 +589,17 @@ pub fn run(
         &replication_before,
         &db.replication()?,
     ));
+    let unmodelled_after = db.unmodelled()?;
     findings.extend(migate_core::unmodelled::changed(
         &unmodelled_before,
-        &db.unmodelled()?,
+        &unmodelled_after,
     ));
+    migate_core::partition::judge(
+        &mut findings,
+        &unmodelled_before,
+        &unmodelled_after,
+        &before,
+    );
     let mut rows_after = project_keys(db.row_counts()?);
     // A table a view now stands in for (renamed behind it, MG101): its rows are what the running app reads through it.
     for v in after.objects().iter().filter(|o| o.kind() == Kind::View) {

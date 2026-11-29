@@ -221,6 +221,8 @@ A table the migrations rewrote for a reason no other rule names (`VACUUM FULL`, 
 volatile default such as `clock_timestamp()`) is a warning too (MG412): the sandbox sees its files replaced.
 Migrations that write at least half as much write-ahead log as the data the tables held (a backfill of every
 row, a rewrite, a delete) are a warning (MG413), once the tables hold 1 MB: replicas replay it all and fall behind.
+A table attached as a partition is not a drop: attaching is a warning when no `CHECK` lets PostgreSQL skip the
+scan of its rows, and detaching one is a warning, since queries on the parent no longer see its rows (MG216).
 A type change PostgreSQL makes in place (`varchar` to `text`, a wider `numeric`) is a note, not MG206's warning: the
 sandbox sees the table and its indexes keep their storage. `timestamp` to `timestamptz` is in place only in a UTC
 session, so it stays a warning unless the migration sets its zone or `settings` gives production's (`timezone = "UTC"`).

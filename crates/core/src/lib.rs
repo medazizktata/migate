@@ -13,6 +13,7 @@ pub mod history;
 pub mod ledger;
 pub mod lock;
 pub mod order;
+pub mod partition;
 pub mod privilege;
 pub mod rebuild;
 pub mod replication;

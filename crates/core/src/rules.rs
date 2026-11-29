@@ -156,6 +156,12 @@ pub const RULES: &[Rule] = &[
         axes: "D",
     },
     Rule {
+        id: "MG216",
+        name: "partition-attached-or-detached",
+        description: "A table was attached as a partition, or a partition detached (PostgreSQL). ATTACH scans every row of the table to check the partition bound, holding a lock that blocks writes to it, unless a CHECK matching the bound already exists (a warning without one, a note with one). A detached partition's rows no longer show in queries on the parent (a warning). Neither is a drop: the table and its rows stay.",
+        axes: "",
+    },
+    Rule {
         id: "MG203",
         name: "add-required-column-without-default",
         description: "A NOT NULL column without a default was added. Inserts from the running app, which does not know the column, fail; on a table with rows the migration itself can fail.",
@@ -404,7 +410,7 @@ mod tests {
         // The rules the core's modules emit outside the classifier, which lists its own.
         for id in [
             "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007", "MG104", "MG105",
-            "MG106", "MG213", "MG214", "MG412", "MG413", "MG604", "MG801",
+            "MG106", "MG213", "MG216", "MG214", "MG412", "MG413", "MG604", "MG801",
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }

@@ -2060,6 +2060,54 @@ fn postgres_migrations_writing_more_log_than_the_data_is_mg413() {
 }
 
 #[test]
+fn postgres_attaching_or_detaching_a_partition_is_mg216() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create table events (at date not null, what text) partition by range (at);\n\
+        create table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\n\
+        create table events_2026 (at date not null, what text);\n\
+        insert into events_2026 select date '2026-01-01' + g % 300, 'x' from generate_series(1, 1000) g;\n\
+        create table events_2027 (at date not null, what text,\n\
+          constraint bound check (at >= '2027-01-01' and at < '2028-01-01'));";
+    let line = |out: &str, level: &str, says: &str| {
+        out.lines()
+            .any(|l| l.starts_with(level) && l.contains("MG216") && l.contains(says))
+    };
+    // Attached, the table and its rows are still there: no MG101, no MG801.
+    for (second, level, says) in [
+        (
+            "alter table events attach partition events_2026 for values from ('2026-01-01') to ('2027-01-01');",
+            "warning",
+            "scans every row of public.events_2026",
+        ),
+        (
+            "alter table events attach partition events_2027 for values from ('2027-01-01') to ('2028-01-01');",
+            "note",
+            "attached as a partition of public.events",
+        ),
+        (
+            "alter table events detach partition events_2025;",
+            "warning",
+            "queries on public.events no longer see its rows",
+        ),
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(line(&out, level, says), "{second}: {out}");
+        assert!(
+            !out.contains("MG101") && !out.contains("MG801"),
+            "{second}: {out}"
+        );
+    }
+    // A column added to a partitioned table: one lock warning, the parent's, not one per partition.
+    let (_, out, err) = sandbox_check(
+        &pg_repo_from(first, "alter table events add column note text;"),
+        &[],
+    );
+    assert_eq!(out.matches("MG411").count(), 1, "{out}{err}");
+    assert!(out.contains("MG411  public.events "), "{out}");
+}
+
+#[test]
 fn postgres_a_table_the_migrations_rewrote_is_mg412() {
     for second in [
         "vacuum full users;",
