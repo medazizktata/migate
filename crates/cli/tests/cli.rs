@@ -1926,6 +1926,42 @@ fn postgres_a_table_its_subscribers_receive_less_of_is_mg214() {
 }
 
 #[test]
+fn postgres_a_published_table_sending_a_new_column_is_mg218() {
+    let users = "create table users (id serial primary key, email text not null, legacy text);\n";
+    let warned = |first: &str, second: &str| {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        out.lines()
+            .find(|l| l.starts_with("warning") && l.contains("MG218"))
+            .map(str::to_string)
+    };
+    let all = format!("{users}create publication changes for table users;");
+    let listed = format!("{users}create publication changes for table users (id, email);");
+    let sends = |first: &str, second: &str, column: &str| {
+        let line = warned(first, second);
+        assert!(
+            line.as_deref().is_some_and(
+                |l| l.contains("public.users") && l.contains(&format!("now sends {column}:"))
+            ),
+            "{second}: {line:?}"
+        );
+    };
+    sends(&all, "alter table users add column note text;", "note");
+    sends(
+        &listed,
+        "alter publication changes set table users (id, email, legacy);",
+        "legacy",
+    );
+    // Left out of the column list, or on a table no publication sends: no subscriber receives it.
+    for (first, second) in [
+        (listed.as_str(), "alter table users add column note text;"),
+        (users, "alter table users add column note text;"),
+    ] {
+        assert_eq!(warned(first, second), None, "{second}");
+    }
+}
+
+#[test]
 fn postgres_a_table_renamed_behind_a_view_under_its_old_name_passes() {
     // The base version's test inserts into and reads users: through the view now.
     let (code, out, err) = sandbox_check(

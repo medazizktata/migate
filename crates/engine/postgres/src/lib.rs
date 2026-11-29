@@ -679,12 +679,14 @@ impl engine::Database for Db<'_> {
         // DEFAULT identifies a row by the primary key, USING INDEX by that index: either one gone leaves none, as
         // NOTHING does. FULL needs no index. A partitioned table published by its root is judged by each partition's
         // own identity.
-        let query = "with published as (select distinct pt.relid, p.pubname, p.pubupdate or p.pubdelete as changes \
+        let query = "with published as (select distinct pt.relid, p.pubname, p.pubupdate or p.pubdelete as changes, t.attnames as cols \
              from pg_publication_tables t join pg_publication p on p.pubname = t.pubname cross join lateral \
              (select (quote_ident(t.schemaname) || '.' || quote_ident(t.tablename))::regclass::oid as oid) r \
              cross join lateral (select relid from pg_partition_tree(r.oid) where isleaf union select r.oid) pt) \
              select n.nspname || '.' || c.relname as tbl, c.relreplident = 'f' as full, \
-             array(select pubname from published u where u.relid = c.oid order by 1) as pubs, \
+             array(select distinct pubname from published u where u.relid = c.oid order by 1) as pubs, \
+             array(select distinct a from published u cross join unnest(u.cols) a where u.relid = c.oid order by 1) \
+             as cols, \
              c.relreplident <> 'f' and exists (select 1 from published u where u.relid = c.oid and u.changes) \
              and not exists (select 1 from pg_index i where i.indrelid = c.oid \
              and (i.indisreplident or (c.relreplident = 'd' and i.indisprimary))) as refused \
@@ -697,6 +699,7 @@ impl engine::Database for Db<'_> {
                 .map(|r| migate_core::engine::Replication {
                     table: s(r, "tbl").into(),
                     publications: names(r, "pubs"),
+                    columns: names(r, "cols"),
                     full: r["full"].as_bool().unwrap_or_default(),
                     refused: r["refused"].as_bool().unwrap_or_default(),
                 })

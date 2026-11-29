@@ -117,6 +117,8 @@ A table left in a publication of updates or deletes with no replica identity (`R
 primary key dropped, or a table without one added) is an error too (MG213): PostgreSQL refuses every `UPDATE` and
 `DELETE` on it; a partitioned table published by its root is judged by each partition's identity. A table that leaves
 a publication, or whose replica identity is no longer `FULL`, is a warning (MG214): its subscribers receive less.
+A published table that sends a new column, added or listed, is a warning (MG218): logical replication copies no
+DDL, so a PostgreSQL subscriber whose table lacks the column stops applying changes until it is added there too.
 
 An intended breaking change (the contract step of expand/contract) is accepted by a comment in the new migration, naming
 one rule and one object, with a reason:

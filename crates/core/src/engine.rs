@@ -45,6 +45,8 @@ pub struct Replication {
     pub table: String,
     /// The publications that publish it, sorted.
     pub publications: Vec<String>,
+    /// The columns those publications send, sorted: every column, or those a column list names.
+    pub columns: Vec<String>,
     /// `REPLICA IDENTITY FULL`: a subscriber gets every column of an updated or deleted row's old version.
     pub full: bool,
     /// In a publication of updates or deletes with no replica identity: the engine refuses each UPDATE and DELETE on

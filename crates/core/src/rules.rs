@@ -168,6 +168,12 @@ pub const RULES: &[Rule] = &[
         axes: "B",
     },
     Rule {
+        id: "MG218",
+        name: "published-column-added",
+        description: "A table that stays published now sends a column it did not: one the migrations add, or one added to a publication's column list. Logical replication copies no DDL, so a PostgreSQL subscriber whose table lacks the column stops applying changes until it is added there. Migrate the subscribers first. A warning: a subscriber that is not PostgreSQL, such as a change-data-capture service, may take the new column as it comes.",
+        axes: "",
+    },
+    Rule {
         id: "MG203",
         name: "add-required-column-without-default",
         description: "A NOT NULL column without a default was added. Inserts from the running app, which does not know the column, fail; on a table with rows the migration itself can fail.",
@@ -422,7 +428,8 @@ mod tests {
         // The rules the core's modules emit outside the classifier, which lists its own.
         for id in [
             "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007", "MG104", "MG105",
-            "MG106", "MG213", "MG216", "MG214", "MG412", "MG413", "MG604", "MG801", "MG807",
+            "MG106", "MG213", "MG216", "MG214", "MG218", "MG412", "MG413", "MG604", "MG801",
+            "MG807",
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }
