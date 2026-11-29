@@ -15,9 +15,9 @@ use crate::rules::rule;
 use crate::{Finding, Severity};
 
 /// Rules no marker can accept.
-pub const FINAL: [&str; 14] = [
+pub const FINAL: [&str; 13] = [
     "MG001", "MG002", "MG003", "MG007", "MG010", "MG011", "MG012", "MG212", "MG803", "MG804",
-    "MG810", "MG811", "MG812", "MG813",
+    "MG810", "MG812", "MG813",
 ];
 
 const TAG: &str = "migate: contract";

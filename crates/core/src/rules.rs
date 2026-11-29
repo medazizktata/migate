@@ -433,6 +433,12 @@ mod tests {
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }
+        for id in crate::contract::FINAL {
+            assert!(
+                rule(id).is_some(),
+                "{id} is final but missing from the catalogue"
+            );
+        }
         for id in crate::diff::EMITTED {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }

@@ -27,6 +27,11 @@ impl Finding {
         object: impl Into<String>,
         message: impl Into<String>,
     ) -> Self {
+        // Every test that reaches an emission checks its id against the catalogue, the documented list of rules.
+        debug_assert!(
+            crate::rules::rule(rule).is_some(),
+            "{rule} is emitted but missing from the rule catalogue"
+        );
         Self {
             rule,
             severity,
