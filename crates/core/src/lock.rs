@@ -38,9 +38,15 @@ pub fn unguarded(locks: &[Lock]) -> Vec<Finding> {
                 l.table.clone(),
                 format!(
                     "{} waits for a lock on this table with no lock timeout: queued behind a long query, it holds up \
-                     every {} after it. Set a lock timeout before it, and retry the deploy when it times out",
+                     every {} after it. Set a lock timeout before it, and retry the deploy when it times out{}",
                     l.statement,
-                    if l.blocks_reads { "query" } else { "write" }
+                    if l.blocks_reads { "query" } else { "write" },
+                    if l.blocks_reads {
+                        ". A streaming standby replays the lock too, and cancels the read queries holding the table \
+                         there once max_standby_streaming_delay (30 s by default) passes"
+                    } else {
+                        ""
+                    }
                 ),
             )
         })
@@ -75,7 +81,27 @@ mod tests {
         assert_eq!(
             f[0].message,
             "ALTER TABLE waits for a lock on this table with no lock timeout: queued behind a long query, it holds up \
-             every query after it. Set a lock timeout before it, and retry the deploy when it times out"
+             every query after it. Set a lock timeout before it, and retry the deploy when it times out. A streaming \
+             standby replays the lock too, and cancels the read queries holding the table there once \
+             max_standby_streaming_delay (30 s by default) passes"
+        );
+    }
+
+    #[test]
+    fn only_a_lock_that_blocks_reads_says_standbys_replay_it() {
+        let write = unguarded(&[lock("public.users", "CREATE INDEX", false, false)]);
+        assert!(
+            !write[0].message.contains("standby"),
+            "{}",
+            write[0].message
+        );
+        let read = unguarded(&[lock("public.users", "ALTER TABLE", true, false)]);
+        assert!(
+            read[0]
+                .message
+                .contains("A streaming standby replays the lock too"),
+            "{}",
+            read[0].message
         );
     }
 
