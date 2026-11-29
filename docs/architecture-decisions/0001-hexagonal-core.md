@@ -11,8 +11,8 @@ the file system and the teams' own test commands are slow, varied and hard to fa
 
 ## Decision
 
-1. **A functional core.** `migate-core` holds the rules: the schema model, diff and classifier (to come), the ledger,
-   the order models. Its functions take data and return findings. It does no I/O at all: no file system, processes,
+1. **A functional core.** `migate-core` holds the rules: the schema model, diff and classifier, the ledger, the order
+   models. Its functions take data and return findings. It does no I/O at all: no file system, processes,
    network, environment, clock or git.
 2. **Ports and adapters at the edges.** Everything that touches the world (files, git, databases, sandboxes, hosts, test
    runners, reporters) lives in other crates, behind a trait (a port) when, and only when, there are two real
