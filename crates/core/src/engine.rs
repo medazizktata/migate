@@ -6,6 +6,17 @@ use std::collections::BTreeMap;
 use crate::Finding;
 use crate::schema::Snapshot;
 
+/// The categories of [`Database::unmodelled`] keys the core judges by name, each followed by a space and the object's
+/// name; the rest it reports alike.
+pub mod category {
+    /// A row-level security policy, `policy <namespace.table.policy>`.
+    pub const POLICY: &str = "policy";
+    /// Row-level security turned on for a table, `row-level security <namespace.table>`.
+    pub const ROW_LEVEL_SECURITY: &str = "row-level security";
+    /// A partition of a partitioned table, `partition <namespace.table>`, defined by its parent's name first.
+    pub const PARTITION: &str = "partition";
+}
+
 /// One throwaway database for one run. Dropping it removes the database (and stops its server, if it has one).
 pub trait Sandbox {
     /// Placeholders the project's commands may use, by name: `db` for a database file, `url` for a server (and

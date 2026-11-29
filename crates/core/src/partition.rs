@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::engine::category::PARTITION;
 use crate::schema::{Kind, Snapshot};
 use crate::{Finding, Severity};
 
@@ -21,7 +22,7 @@ pub fn judge(
         m.iter()
             .filter_map(|(key, def)| {
                 Some((
-                    key.strip_prefix("partition ")?.to_string(),
+                    key.strip_prefix(PARTITION)?.strip_prefix(' ')?.to_string(),
                     def.split(' ').next()?.to_string(),
                 ))
             })
@@ -39,7 +40,11 @@ pub fn judge(
     let replaced = |f: &Finding| {
         let attached =
             f.rule == "MG101" && now.contains_key(&f.object) && !was.contains_key(&f.object);
-        let listed = f.rule == "MG801" && f.object.strip_prefix("partition ").is_some_and(moved);
+        let listed = f.rule == "MG801"
+            && f.object
+                .strip_prefix(PARTITION)
+                .and_then(|r| r.strip_prefix(' '))
+                .is_some_and(moved);
         attached || listed
     };
     findings.retain(|f| !replaced(f));

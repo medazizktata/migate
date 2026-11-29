@@ -12,6 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use migate_core::engine;
+use migate_core::engine::category::{PARTITION, POLICY, ROW_LEVEL_SECURITY};
 use migate_core::schema::{
     Column, DataType, Detail, ForeignKey, Generated, Index, IndexPart, Kind, Object, Snapshot,
     TypeFamily,
@@ -1141,14 +1142,14 @@ fn unmodelled_query() -> String {
             rel("w.ev_class")
         ),
         format!(
-            "select 'row-level security ' || {named}, \
+            "select '{ROW_LEVEL_SECURITY} ' || {named}, \
              case when c.relforcerowsecurity then 'enabled, forced' else 'enabled' end \
              from pg_class c join pg_namespace n on n.oid = c.relnamespace \
              where (c.relrowsecurity or c.relforcerowsecurity) and {USER_SCHEMA} and {}",
             not_ext("c.oid")
         ),
         format!(
-            "select 'policy ' || {named} || '.' || p.polname, p.polcmd::text || ' ' || p.polpermissive::text || ' ' \
+            "select '{POLICY} ' || {named} || '.' || p.polname, p.polcmd::text || ' ' || p.polpermissive::text || ' ' \
              || array(select r::regrole::text from unnest(p.polroles) r where r <> 0)::text || ' ' \
              || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ' ' \
              || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') \
@@ -1170,7 +1171,7 @@ fn unmodelled_query() -> String {
             not_ext("v.oid")
         ),
         format!(
-            "select case when c.relispartition then 'partition ' else 'inheritance ' end || {named}, \
+            "select case when c.relispartition then '{PARTITION} ' else 'inheritance ' end || {named}, \
              pns.nspname || '.' || pc.relname || coalesce(' ' || pg_get_expr(c.relpartbound, c.oid), '') \
              from pg_inherits h {} join pg_class pc on pc.oid = h.inhparent \
              join pg_namespace pns on pns.oid = pc.relnamespace where c.relkind in ('r', 'p', 'f') and {USER_SCHEMA}",

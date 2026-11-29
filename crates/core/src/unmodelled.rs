@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::engine::category::{POLICY, ROW_LEVEL_SECURITY};
 use crate::{Finding, Severity};
 
 /// A warning per key added, removed or with a different definition after the migrations.
@@ -20,10 +21,10 @@ pub fn changed(
             _ => "changed",
         };
         // The tests connect as the sandbox's superuser, which row-level security never restricts.
-        let judged = if ["policy ", "row-level security "]
-            .iter()
-            .any(|p| key.starts_with(p))
-        {
+        let judged = if [POLICY, ROW_LEVEL_SECURITY].iter().any(|p| {
+            key.strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with(' '))
+        }) {
             "and the tests connect as a superuser, which no policy restricts: unless they switch to another role, \
              not judged by the base version's tests either"
         } else {
