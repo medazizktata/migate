@@ -215,7 +215,7 @@ planned before large-database support is claimed.
 | `migate check` with `[sandbox]`: migrate a throwaway SQLite database at base and HEAD, diff, run the base version's tests | built and tested (fresh mode; Rails needs the pre-boot mode, not built) |
 | Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested |
 | A blind test drive on real Django, Rails, Drizzle, Prisma and D1 projects | done (`end-to-end-testing/2026-11-19-test-drive-1.md`); its findings are being fixed |
-| The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 18 (partitions and extension objects skipped) |
+| The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built; CI tests it on PostgreSQL 15 to 19 (partitions and extension objects skipped) |
 | The pre-boot runner, production checks, PR comment | planned (backlog) |
 | First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`) |
 
