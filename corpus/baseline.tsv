@@ -68,7 +68,7 @@ add-check-domain	flagged as the tools expect, through Squawk (MG820)	MG411/w pub
 drop-domain-cascade	flagged as the tools expect	MG201/e public.orders.qty; MG411/w public.orders; MG801/w domain public.posint; MG820/w ban-drop-domain; MG810/n base tests
 create-index	flagged as the tools expect	MG411/w public.users; MG820/w require-concurrent-index-creation; MG810/n base tests
 create-index-concurrently-in-tx	flagged as the tools expect	MG803/e head migrations; MG820/w ban-concurrent-index-creation-in-transaction; MG810/n base tests
-drop-index	flagged as the tools expect	MG411/w public.users; MG820/w require-concurrent-index-deletion; MG402/n public.users.users_country; MG810/n base tests
+drop-index	flagged as the tools expect	MG411/w public.users; MG820/w require-concurrent-index-deletion; MG402/w public.users.users_country; MG810/n base tests
 reindex	flagged as the tools expect	MG411/w public.users; MG412/w public.users; MG820/w require-concurrent-reindex; MG810/n base tests
 vacuum-full	flagged as the tools expect	MG412/w public.users; MG810/n base tests
 lock-no-timeout	flagged as the tools expect	MG411/w public.users; MG210/n public.users.note; MG810/n base tests
