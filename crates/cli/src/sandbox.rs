@@ -269,15 +269,22 @@ pub fn run(
     too_new.extend(migate_core::emptied::deleted_all(&added, |t| {
         host_table(t.rsplit('.').next().unwrap_or(t))
     }));
-    // A COMMIT that ends the transaction the migration tool runs the file in (MG807).
+    // A COMMIT that ends the transaction the migration tool runs the file in (MG807), or on PostgreSQL a BEGIN no
+    // statement ends where the tool runs none (MG808).
     let postgres = matches!(cfg.engine, Engine::Postgres);
     too_new.extend(
         added
             .iter()
             .filter(|(p, _)| p.ends_with(".sql"))
-            .filter_map(|(p, text)| {
-                let wrapped = migrator.wrapped(postgres, text)?;
-                migate_core::transaction::committed_early(p, text, wrapped, &migrator.name)
+            .filter_map(|(p, text)| match migrator.wrapped(postgres, text) {
+                Some(wrapped) => {
+                    migate_core::transaction::committed_early(p, text, wrapped, &migrator.name)
+                }
+                // D1 refuses BEGIN outright, so on SQLite the file fails rather than rolls back.
+                None if postgres => {
+                    migate_core::transaction::not_committed(p, text, &migrator.name)
+                }
+                None => None,
             }),
     );
     let (mut markers, mut bad_markers) = (Vec::new(), Vec::new());
@@ -514,6 +521,9 @@ pub fn run(
         .collect();
     let changes = diff(&before, &after);
     findings.extend(classify_with(&changes, &filled));
+    if matches!(cfg.engine, Engine::Postgres) {
+        migate_core::diff::json_columns(&mut findings, &changes);
+    }
     // A dropped column the base version's code still uses, by its ORM's rule (MG212); no marker accepts it.
     let dropped: Vec<&migate_core::schema::Object> = changes
         .iter()

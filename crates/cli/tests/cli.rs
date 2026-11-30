@@ -1926,6 +1926,48 @@ fn postgres_a_table_its_subscribers_receive_less_of_is_mg214() {
 }
 
 #[test]
+fn postgres_changes_squawk_alone_used_to_catch_are_warnings() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create table orders (id serial primary key, user_id int references users(id));\n\
+        create type mood as enum ('sad', 'ok');";
+    let warned = |second: &str, rule: &str| {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        let hit = out
+            .lines()
+            .any(|l| l.starts_with("warning") && l.contains(rule));
+        (code, hit, format!("{second}: {out}{err}"))
+    };
+    for (second, rule) in [
+        (
+            "alter table users alter column email drop not null;",
+            "MG219",
+        ),
+        (
+            "alter table orders drop constraint orders_user_id_fkey;",
+            "MG304",
+        ),
+        ("begin;\nalter table users add column note text;", "MG808"),
+        ("alter type mood add value 'happy';", "MG605"),
+        ("alter table users add column props json;", "MG220"),
+    ] {
+        let (code, hit, said) = warned(second, rule);
+        assert!(code == 0 && hit, "{said}");
+    }
+    // The key's column dropped too (MG201 reports it), a committed transaction, jsonb: none of these warnings.
+    for (second, rule) in [
+        ("alter table orders drop column user_id;", "MG304"),
+        (
+            "begin;\nalter table users add column note text;\ncommit;",
+            "MG808",
+        ),
+        ("alter table users add column props jsonb;", "MG220"),
+    ] {
+        let (_, hit, said) = warned(second, rule);
+        assert!(!hit, "{said}");
+    }
+}
+
+#[test]
 fn postgres_a_published_table_sending_a_new_column_is_mg218() {
     let users = "create table users (id serial primary key, email text not null, legacy text);\n";
     let warned = |first: &str, second: &str| {

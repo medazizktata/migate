@@ -16,13 +16,13 @@ add-nullable-column	passes as the tools expect	MG411/w public.users; MG210/n pub
 add-column-positional	missed (a note only)	MG411/w public.users; MG820/w prefer-bigint-over-int; MG210/n public.users.extra; MG810/n base tests
 add-column-volatile-default	flagged as the tools expect	MG411/w public.users; MG412/w public.users; MG820/w adding-field-with-default; MG210/n public.users.token; MG810/n base tests
 add-column-constant-default	passes as the tools expect	MG411/w public.users; MG820/w prefer-bigint-over-int; MG210/n public.users.c; MG810/n base tests
-add-json-column	missed (a note only)	MG411/w public.users; MG210/n public.users.properties; MG810/n base tests
+add-json-column	flagged as the tools expect	MG220/w public.users.properties; MG411/w public.users; MG810/n base tests
 add-generated-stored	flagged as the tools expect	MG208/w public.users.lname; MG411/w public.users; MG820/w adding-field-with-default; MG810/n base tests
 add-serial-column	flagged as the tools expect	MG208/w public.users.seq; MG411/w public.users; MG820/w adding-field-with-default; MG820/w prefer-bigint-over-int; MG820/w prefer-identity; MG810/n base tests
 set-not-null	flagged as the tools expect	MG204/e public.users.name; MG411/w public.users; MG820/w adding-not-nullable-field; MG810/n base tests
 set-not-null-via-check	flagged (stricter than the tools)	MG204/e public.users.name; MG411/w public.users; MG820/w ban-drop-constraint; MG810/n base tests
 set-not-null-temp-default	flagged as the tools expect	MG204/e public.users.name; MG411/w public.users; MG820/w adding-not-nullable-field; MG820/w ban-drop-default; MG810/n base tests
-drop-not-null	flagged as the tools expect, through Squawk (MG820)	MG411/w public.users; MG820/w ban-drop-not-null; MG810/n base tests
+drop-not-null	flagged as the tools expect	MG219/w public.users.email; MG411/w public.users; MG820/w ban-drop-not-null; MG810/n base tests
 drop-default	flagged as the tools expect	MG207/e public.users.nice; MG411/w public.users; MG820/w ban-drop-default; MG810/n base tests
 change-default	flagged as the tools expect	MG209/e public.users.name; MG411/w public.users; MG810/n base tests
 serial-to-int	flagged as the tools expect	MG207/e public.orders.id; MG603/e public.orders_id_seq; MG411/w public.orders; MG820/w ban-drop-default; MG820/w ban-drop-sequence; MG810/n base tests
@@ -42,9 +42,9 @@ timestamp-to-timestamptz-non-utc	flagged as the tools expect	MG206/w public.user
 type-change-indexed-citext	flagged as the tools expect	MG206/w public.users.description; MG411/w public.users; MG820/w changing-column-type; MG810/n base tests
 type-change-under-view	flagged as the tools expect	MG206/w public.users.price; MG411/w public.user_prices; MG411/w public.users; MG820/w ban-drop-view; MG820/w changing-column-type; MG810/n base tests
 drop-table	flagged as the tools expect	MG101/e public.orders; MG603/e public.orders_id_seq; MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-table; MG810/n base tests
-drop-table-cascade-fk	flagged as the tools expect	MG101/e public.users; MG603/e public.users_id_seq; MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-table; MG304/n public.orders.orders_user_id_fkey; MG810/n base tests
+drop-table-cascade-fk	flagged as the tools expect	MG101/e public.users; MG603/e public.users_id_seq; MG304/w public.orders.orders_user_id_fkey; MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-table; MG810/n base tests
 recreate-table-force	flagged as the tools expect	MG105/e public.orders; MG411/w public.orders; MG411/w public.users; MG412/w public.orders; MG820/w ban-drop-table; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-identity; MG810/n base tests
-table-to-partitioned	flagged as the tools expect	MG105/e public.orders; MG207/e public.orders.id; MG603/e public.orders_id_seq; MG216/w public.orders_p0; MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-table; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG304/n public.orders.orders_user_id_fkey; MG810/n base tests
+table-to-partitioned	flagged as the tools expect	MG105/e public.orders; MG207/e public.orders.id; MG603/e public.orders_id_seq; MG216/w public.orders_p0; MG304/w public.orders.orders_user_id_fkey; MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-table; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG810/n base tests
 rename-table	flagged as the tools expect	MG101/e public.orders; MG411/w public.orders; MG820/w renaming-table; MG810/n base tests
 rename-table-view-shim	passes as the tools expect	MG411/w public.orders; MG820/w renaming-table; MG101/n public.orders; MG810/n base tests
 set-schema	flagged as the tools expect	MG101/e public.orders; MG603/e public.orders_id_seq; MG411/w public.orders; MG820/w ban-set-schema; MG810/n base tests
@@ -62,7 +62,7 @@ add-unique-using-index	passes as the tools expect	MG411/w public.users; MG302/n 
 add-unique-new-column	passes as the tools expect	MG411/w public.users; MG820/w require-concurrent-index-creation; MG210/n public.users.handle; MG302/n public.users.users_handle; MG810/n base tests
 add-exclusion	named as not checked (MG801)	MG411/w public.users; MG801/w exclusion constraint public.users.users_name_excl; MG810/n base tests
 add-primary-key	flagged as the tools expect	MG204/e public.legacy_log.id; MG305/e public.legacy_log.legacy_log_pkey; MG411/w public.legacy_log; MG820/w adding-serial-primary-key-field; MG810/n base tests
-drop-fk	flagged as the tools expect, through Squawk (MG820)	MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-constraint; MG304/n public.orders.orders_user_id_fkey; MG810/n base tests
+drop-fk	flagged as the tools expect	MG304/w public.orders.orders_user_id_fkey; MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-constraint; MG810/n base tests
 rename-constraint	flagged as the tools expect	MG305/e public.users.users_pk; MG411/w public.users; MG820/w renaming-object; MG304/n public.users.users_pkey; MG810/n base tests
 add-check-domain	flagged as the tools expect, through Squawk (MG820)	MG411/w public.orders; MG801/w domain public.posint; MG820/w ban-alter-domain-with-add-constraint; MG810/n base tests
 drop-domain-cascade	flagged as the tools expect	MG201/e public.orders.qty; MG411/w public.orders; MG801/w domain public.posint; MG820/w ban-drop-domain; MG810/n base tests
@@ -76,7 +76,7 @@ lock-with-timeout	passes as the tools expect	MG210/n public.users.note; MG810/n 
 statements-after-exclusive-lock	out of migate's stated scope	MG820/w require-concurrent-index-creation; MG210/n public.users.email2; MG810/n base tests
 detach-partition	flagged as the tools expect	MG105/e public.events; MG216/w public.events_2025; MG411/w public.events; MG820/w require-concurrent-partition-detach; MG810/n base tests
 fk-missing-index	out of migate's stated scope	MG411/w public.orders; MG820/w require-concurrent-index-creation; MG810/n base tests
-uncommitted-transaction	flagged as the tools expect, through Squawk (MG820)	MG820/w ban-uncommitted-transaction; MG810/n base tests
+uncommitted-transaction	flagged as the tools expect	MG808/w migrations/0002_change.sql; MG820/w ban-uncommitted-transaction; MG810/n base tests
 nested-transaction	missed	MG411/w public.users; MG210/n public.users.note; MG810/n base tests
 drop-view	flagged as the tools expect	MG501/e public.user_names; MG411/w public.user_names; MG820/w ban-drop-view; MG810/n base tests
 drop-matview	flagged as the tools expect	MG501/e public.user_counts; MG411/w public.user_counts; MG820/w ban-drop-view; MG810/n base tests
@@ -92,8 +92,8 @@ add-trigger	flagged as the tools expect	MG503/e public.users.users_touch; MG411/
 change-trigger-function	flagged as the tools expect	MG504/e public.users.users_touch; MG505/e public.touch(); MG411/w public.users; MG820/w ban-drop-function; MG810/n base tests
 disable-trigger	flagged as the tools expect	MG504/e public.users.users_touch; MG411/w public.users; MG810/n base tests
 drop-type	flagged as the tools expect	MG601/e public.mood; MG820/w ban-drop-type; MG810/n base tests
-add-enum-value	flagged as the tools expect, through Squawk (MG820)	MG820/w require-enum-value-ordering; MG810/n base tests
-rename-enum-value	flagged as the tools expect	MG601/e public.mood; MG820/w renaming-object; MG810/n base tests
+add-enum-value	flagged as the tools expect	MG605/w public.mood; MG820/w require-enum-value-ordering; MG810/n base tests
+rename-enum-value	flagged as the tools expect	MG601/e public.mood; MG605/w public.mood; MG820/w renaming-object; MG810/n base tests
 add-composite-attribute	named as not checked (MG801)	MG801/w composite type public.address; MG810/n base tests
 drop-sequence	flagged as the tools expect	MG603/e public.invoice_seq; MG820/w ban-drop-sequence; MG810/n base tests
 restart-sequence	flagged differently	MG604/e public.orders_id_seq; MG810/n base tests

@@ -867,7 +867,8 @@
   "verdict": "unsafe",
   "axis": "B",
   "expect": [
-   "MG210"
+   "MG210",
+   "MG220"
   ],
   "note": "strong_migrations: json has no equality operator, so existing SELECT DISTINCT queries can fail.",
   "sources": [
@@ -1163,7 +1164,8 @@
   "verdict": "unsafe",
   "axis": "B",
   "expect": [
-   "MG204"
+   "MG204",
+   "MG219"
   ],
   "note": "Tools disagree: Squawk flags it; django-migration-linter (tests/unit/test_sql_analyser.py:255) passes it.",
   "sources": [
@@ -3754,7 +3756,8 @@
   "axis": "F",
   "expect": [
    "MG803",
-   "MG820"
+   "MG820",
+   "MG808"
   ],
   "note": "",
   "sources": [
@@ -4285,7 +4288,8 @@
   "verdict": "unsafe",
   "axis": "B",
   "expect": [
-   "MG812"
+   "MG812",
+   "MG605"
   ],
   "note": "",
   "sources": [

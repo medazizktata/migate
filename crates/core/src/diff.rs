@@ -13,10 +13,10 @@ use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily
 use crate::{Finding, Severity};
 
 /// Every rule [`classify`] can emit.
-pub const EMITTED: [&str; 25] = [
+pub const EMITTED: [&str; 27] = [
     "MG101", "MG215", "MG217", "MG201", "MG203", "MG204", "MG205", "MG206", "MG207", "MG208",
     "MG209", "MG210", "MG301", "MG302", "MG303", "MG304", "MG305", "MG402", "MG501", "MG502",
-    "MG503", "MG504", "MG505", "MG601", "MG603",
+    "MG503", "MG504", "MG505", "MG601", "MG603", "MG219", "MG605",
 ];
 
 /// One object that differs between the base and head snapshots.
@@ -224,6 +224,22 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
             }
         }
         if let Change::Dropped(o) = change
+            && let Detail::ForeignKey(fk) = &o.detail
+            && !fk.columns.iter().any(|c| column_dropped(o, c, changes))
+            && !changes.iter().any(|c| {
+                matches!(c, Change::Added(a) if a.namespace == o.namespace && a.parent == o.parent
+                    && a.detail == o.detail)
+            })
+        {
+            for f in &mut out[start..] {
+                f.severity = Severity::Warning;
+                f.message.push_str(
+                    ": the running app may rely on it to refuse a row whose reference is missing, or to delete or \
+                     update rows along with the one they reference",
+                );
+            }
+        }
+        if let Change::Dropped(o) = change
             && let Some(column) = now_identity(o, changes)
         {
             for f in &mut out[start..] {
@@ -239,6 +255,42 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
         }
     }
     out
+}
+
+/// Whether the change drops `column` of the table `on` (a constraint or index) belongs to.
+fn column_dropped(on: &Object, column: &str, changes: &[Change]) -> bool {
+    changes.iter().any(|c| {
+        matches!(c, Change::Dropped(d) if d.kind() == Kind::Column && d.namespace == on.namespace
+            && d.parent == on.parent && d.name == column)
+    })
+}
+
+/// PostgreSQL's `json` has no equality operator, so a query comparing whole rows of a table (`SELECT DISTINCT *`,
+/// `UNION`, `GROUP BY` on the row) fails once the table has a json column. Replaces the note (MG210) a json column added
+/// to an existing table gets with a warning (MG220); for PostgreSQL only, where the type means that.
+pub fn json_columns(findings: &mut [Finding], changes: &[Change]) {
+    for c in changes {
+        let Change::Added(o) = c else { continue };
+        let Detail::Column(col) = &o.detail else {
+            continue;
+        };
+        if !matches!(col.data_type.raw.as_str(), "json" | "json[]") {
+            continue;
+        }
+        let object = label(o);
+        for f in findings
+            .iter_mut()
+            .filter(|f| f.rule == "MG210" && f.object == object)
+        {
+            f.rule = "MG220";
+            f.severity = Severity::Warning;
+            f.message = format!(
+                "{} column added: json has no equality operator, so the running app's queries comparing whole rows \
+                 of the table (SELECT DISTINCT *, UNION, GROUP BY the row) fail; jsonb has one",
+                col.data_type.raw
+            );
+        }
+    }
 }
 
 /// The column that owned `dropped`, a sequence, when the same change makes that column an identity: a serial column
@@ -463,8 +515,16 @@ fn constrained_columns(o: &Object) -> Option<(Vec<String>, bool)> {
     }
 }
 
+/// Rules that break the running app only on rows the head version writes (a NULL, an enum value it never met), so a
+/// warning rather than the error their `B` axis gives.
+const ON_NEW_ROWS: [&str; 2] = ["MG219", "MG605"];
+
 fn finding(id: &'static str, o: &Object, message: String) -> Finding {
-    let severity = rule(id).map_or(Severity::Error, |r| r.severity());
+    let severity = if ON_NEW_ROWS.contains(&id) {
+        Severity::Warning
+    } else {
+        rule(id).map_or(Severity::Error, |r| r.severity())
+    };
     Finding::new(id, severity, label(o), message)
 }
 
@@ -562,6 +622,14 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
         (Detail::Column(a), Detail::Column(b)) => {
             if a.nullable && !b.nullable {
                 emit("MG204", "column became NOT NULL".into());
+            }
+            if !a.nullable && b.nullable {
+                emit(
+                    "MG219",
+                    "column no longer NOT NULL: rows the head version writes with NULL here reach the running app, \
+                     which never met one"
+                        .into(),
+                );
             }
             let (ta, tb) = (&a.data_type, &b.data_type);
             if narrows(ta, tb) {
@@ -722,6 +790,21 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
                 .collect();
             if !gone.is_empty() {
                 emit("MG601", format!("enum values removed: {}", gone.join(", ")));
+            }
+            let new: Vec<&str> = y
+                .iter()
+                .filter(|v| !x.contains(v))
+                .map(String::as_str)
+                .collect();
+            if !new.is_empty() {
+                emit(
+                    "MG605",
+                    format!(
+                        "enum values added: {}: rows the head version writes with them reach the running app, which \
+                         may not know them",
+                        new.join(", ")
+                    ),
+                );
             }
         }
         // shortcut: table options (SQLite STRICT, WITHOUT ROWID), routine bodies and sequence types are compared but not
@@ -1323,6 +1406,18 @@ mod tests {
                 good: with_extra(vec![routine("integer", "h2")]),
             },
             Case {
+                rule: "MG219",
+                base: with(b(), column("a", 1, text(), false, Some("'x'"))),
+                bad: with(b(), column("a", 1, text(), true, Some("'x'"))),
+                good: with(b(), column("a", 1, text(), false, Some("'x'"))),
+            },
+            Case {
+                rule: "MG605",
+                base: with_extra(vec![en(&["sad", "ok"])]),
+                bad: with_extra(vec![en(&["sad", "ok", "happy"])]),
+                good: with_extra(vec![en(&["ok", "sad"])]),
+            },
+            Case {
                 rule: "MG601",
                 base: with_extra(vec![en(&["sad", "ok"])]),
                 bad: with_extra(vec![en(&["sad", "fine"])]),
@@ -1621,6 +1716,54 @@ mod tests {
             .map(|x| (x.rule, x.severity))
             .collect();
         assert_eq!(got, [("MG505", Severity::Note)]);
+    }
+
+    #[test]
+    fn a_dropped_foreign_key_is_a_warning_unless_its_column_goes_or_it_comes_back() {
+        let severities = |base: Vec<Object>, head: Vec<Object>| {
+            let (b, h) = (snap(base), snap(head));
+            classify(&diff(&b, &h))
+                .into_iter()
+                .filter(|f| f.rule == "MG304")
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
+        };
+        let keyed = with(base_objects(), on_t("t_a_fkey", fk("CASCADE")));
+        assert_eq!(
+            severities(keyed.clone(), base_objects()),
+            [Severity::Warning]
+        );
+        let mut column_gone = base_objects();
+        column_gone.retain(|o| o.name != "a");
+        assert_eq!(severities(keyed.clone(), column_gone), [Severity::Note]);
+        let renamed = with(base_objects(), on_t("t_a_ref", fk("CASCADE")));
+        assert_eq!(severities(keyed, renamed), [Severity::Note]);
+    }
+
+    #[test]
+    fn a_json_column_added_to_a_table_is_a_warning_jsonb_a_note() {
+        let found = |raw: &str| {
+            let head = with(
+                base_objects(),
+                column(
+                    "p",
+                    3,
+                    ty(raw, TypeFamily::Json, None, None, None),
+                    true,
+                    None,
+                ),
+            );
+            let (b, h) = (snap(base_objects()), snap(head));
+            let changes = diff(&b, &h);
+            let mut f = classify(&changes);
+            json_columns(&mut f, &changes);
+            f.into_iter()
+                .map(|f| (f.rule, f.severity))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("json"), [("MG220", Severity::Warning)]);
+        assert_eq!(found("json[]"), [("MG220", Severity::Warning)]);
+        assert_eq!(found("jsonb"), [("MG210", Severity::Note)]);
     }
 
     #[test]

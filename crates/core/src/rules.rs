@@ -174,6 +174,18 @@ pub const RULES: &[Rule] = &[
         axes: "",
     },
     Rule {
+        id: "MG219",
+        name: "drop-not-null",
+        description: "A column is no longer NOT NULL. The running app never met a NULL there; rows the head version writes with one reach it during the deploy, and after a rollback. A warning: only those rows break it.",
+        axes: "B",
+    },
+    Rule {
+        id: "MG220",
+        name: "add-json-column",
+        description: "A PostgreSQL json column (not jsonb) was added to an existing table. json has no equality operator, so the running app's queries comparing whole rows of the table, SELECT DISTINCT *, UNION, GROUP BY the row, fail. A warning: other queries are unaffected. jsonb has one.",
+        axes: "B",
+    },
+    Rule {
         id: "MG203",
         name: "add-required-column-without-default",
         description: "A NOT NULL column without a default was added. Inserts from the running app, which does not know the column, fail; on a table with rows the migration itself can fail.",
@@ -242,7 +254,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG304",
         name: "drop-constraint",
-        description: "A constraint was dropped. Not a breaking change, but data it used to guard can now go wrong.",
+        description: "A constraint was dropped. Not a breaking change, but data it used to guard can now go wrong. A warning for a foreign key, unless its column is dropped too or the same key is added back: the running app may rely on it to refuse a row whose reference is missing, or to cascade a delete or update.",
         axes: "",
     },
     Rule {
@@ -312,6 +324,12 @@ pub const RULES: &[Rule] = &[
         axes: "BD",
     },
     Rule {
+        id: "MG605",
+        name: "add-enum-value",
+        description: "An enum gained a value. The running app may not know it: rows the head version writes with it reach the old code during the deploy, and after a rollback, where an enum mapped to the language's own type fails to read them. A warning; MG812 proves it when a readback command is configured.",
+        axes: "B",
+    },
+    Rule {
         id: "MG603",
         name: "drop-sequence",
         description: "A sequence was dropped. The running app may still take values from it. A warning when it belonged to a column the same change makes an identity: inserts no longer need it, and code that names it breaks only if the identity's own sequence has another name.",
@@ -378,6 +396,12 @@ pub const RULES: &[Rule] = &[
         axes: "",
     },
     Rule {
+        id: "MG808",
+        name: "migration-leaves-a-transaction-open",
+        description: "A SQL migration on PostgreSQL opens a transaction (BEGIN, START TRANSACTION) and never ends it, for a tool that runs the file in no transaction of its own. Unless the tool commits on the same connection, PostgreSQL rolls back everything after the BEGIN when the connection closes, and the migration is recorded as applied without its changes. Inside a tool's own transaction the BEGIN only draws a warning from PostgreSQL, so nothing is reported there.",
+        axes: "",
+    },
+    Rule {
         id: "MG810",
         name: "old-version-tests-fail",
         description: "The base version's tests fail against the migrated database. The version still running in production would break when this deploys.",
@@ -428,8 +452,8 @@ mod tests {
         // The rules the core's modules emit outside the classifier, which lists its own.
         for id in [
             "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007", "MG104", "MG105",
-            "MG106", "MG213", "MG216", "MG214", "MG218", "MG412", "MG413", "MG604", "MG801",
-            "MG807",
+            "MG106", "MG213", "MG216", "MG214", "MG218", "MG220", "MG412", "MG413", "MG604",
+            "MG801", "MG807", "MG808",
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }
