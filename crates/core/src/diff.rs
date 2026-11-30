@@ -404,8 +404,9 @@ fn bare_select(definition: &str) -> Option<(Option<String>, String, Vec<String>)
     Some((namespace, ident(table), names))
 }
 
-/// A unique key or index the same change dropped from the same table that made `added`'s columns unique already: a
-/// whole-table one (no `WHERE`) on some of them. ADD CONSTRAINT ... UNIQUE USING INDEX shows up as exactly this pair.
+/// A unique key or index the same change dropped from the same table that made `added`'s columns unique already: one
+/// on some of them whose `WHERE`, if any, `added`'s own `WHERE` repeats (every row `added` checks, it checked).
+/// ADD CONSTRAINT ... UNIQUE USING INDEX shows up as exactly this pair.
 fn enforced_before<'a>(added: &Object, changes: &[Change<'a>]) -> Option<&'a Object> {
     if !matches!(added.detail, Detail::Unique { .. } | Detail::Index(_)) {
         return None;
@@ -416,7 +417,7 @@ fn enforced_before<'a>(added: &Object, changes: &[Change<'a>]) -> Option<&'a Obj
             if d.namespace == added.namespace
                 && d.parent == added.parent
                 && !matches!(&d.detail, Detail::ForeignKey(_))
-                && !matches!(&d.detail, Detail::Index(i) if i.predicate.is_some())
+                && narrower(where_of(added), where_of(d))
                 && constrained_columns(d).is_some_and(|(was, _)| {
                     !was.is_empty() && was.iter().all(|c| cols.contains(c))
                 }) =>
@@ -425,6 +426,61 @@ fn enforced_before<'a>(added: &Object, changes: &[Change<'a>]) -> Option<&'a Obj
         }
         _ => None,
     })
+}
+
+fn where_of(o: &Object) -> Option<&str> {
+    match &o.detail {
+        Detail::Index(i) => i.predicate.as_deref(),
+        _ => None,
+    }
+}
+
+/// Whether a `WHERE` (`None`: every row) admits only rows `was` admits: each of `was`'s top-level `AND` terms is one
+/// of its own. shortcut: terms compare as text, so `a > 1` does not imply `a > 0`; reason about them if seen.
+fn narrower(now: Option<&str>, was: Option<&str>) -> bool {
+    fn terms(p: &str) -> Vec<String> {
+        let mut p = p.trim();
+        // Outer parentheses that wrap the whole predicate.
+        while p.starts_with('(') && p.ends_with(')') && {
+            let mut depth = 0i32;
+            p[..p.len() - 1].char_indices().all(|(i, c)| {
+                depth += match c {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                i == 0 || depth > 0
+            })
+        } {
+            p = p[1..p.len() - 1].trim();
+        }
+        let lower = p.to_ascii_lowercase();
+        let (mut depth, mut start, mut out) = (0i32, 0usize, Vec::new());
+        for (i, c) in lower.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ if depth == 0 && lower[i..].starts_with(" and ") => {
+                    out.extend(terms(&p[start..i]));
+                    start = i + 5;
+                }
+                _ => {}
+            }
+        }
+        if out.is_empty() {
+            return vec![p.split_whitespace().collect::<Vec<_>>().join(" ")];
+        }
+        out.extend(terms(&p[start..]));
+        out
+    }
+    match (now, was) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(now), Some(was)) => {
+            let now = terms(now);
+            terms(was).iter().all(|t| now.contains(t))
+        }
+    }
 }
 
 /// A routine added in the same change that the old version's calls to `dropped` still reach: the same name and
@@ -1986,6 +2042,41 @@ mod tests {
                 .iter()
                 .any(|f| f.rule == "MG302" && f.severity == Severity::Error)
         );
+        // A partial unique index replaced by ones that check only rows it checked, on more columns: a note. One whose
+        // WHERE lets in rows the old one skipped stays an error.
+        let partial_on = |name: &str, cols: &[&str], predicate: &str| {
+            on_t(
+                name,
+                Detail::Index(Index {
+                    predicate: Some(predicate.into()),
+                    ..match index(true, cols) {
+                        Detail::Index(i) => i,
+                        _ => unreachable!(),
+                    }
+                }),
+            )
+        };
+        let old = partial_on("t_a_idx", &["a"], "(id > 0)");
+        for (predicate, want) in [
+            ("((id > 0) AND ((b)::text = ''::text))", Severity::Note),
+            ("(((b)::text <> ''::text) AND (id > 0))", Severity::Note),
+            ("(id > 0)", Severity::Note),
+            ("((b)::text = ''::text)", Severity::Error),
+            ("((id > 0) OR ((b)::text = ''::text))", Severity::Error),
+            ("(ID > 0)", Severity::Error),
+        ] {
+            let base = with(base_objects(), old.clone());
+            let head = with(
+                without(base.clone(), Kind::Index, "t_a_idx"),
+                partial_on("t_a_id_idx", &["a", "id"], predicate),
+            );
+            let got: Vec<_> = classify(&diff(&snap(base), &snap(head)))
+                .into_iter()
+                .filter(|f| f.rule == "MG302")
+                .map(|f| f.severity)
+                .collect();
+            assert_eq!(got, [want], "{predicate}");
+        }
     }
 
     #[test]

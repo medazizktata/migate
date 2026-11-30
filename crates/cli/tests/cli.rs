@@ -2385,6 +2385,37 @@ fn postgres_a_table_the_migrations_rewrote_is_mg412() {
 }
 
 #[test]
+fn postgres_a_unique_index_the_dropped_partial_one_implied_is_a_note() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create unique index users_email_live on users (email) where legacy is null;";
+    for (second, code_want, level) in [
+        // Checks only rows the old index checked, on more columns: nothing it allowed is refused.
+        (
+            "drop index users_email_live;\n\
+             create unique index users_email_id on users (email, id) where legacy is null and id > 0;",
+            0,
+            "note",
+        ),
+        // Rows with a legacy value were never checked; now they are.
+        (
+            "drop index users_email_live;\n\
+             create unique index users_email_id on users (email, id) where id > 0;",
+            2,
+            "error",
+        ),
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, code_want, "{second}: {out}{err}");
+        assert!(
+            out.lines().any(|l| l.starts_with(level)
+                && l.contains("MG302")
+                && l.contains("public.users.users_email_id")),
+            "{second}: {out}"
+        );
+    }
+}
+
+#[test]
 fn postgres_an_index_the_migrations_dropped_and_built_again_is_no_rewrite() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create table posts (id serial primary key, message varchar(100));\n\

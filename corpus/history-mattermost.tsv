@@ -18,8 +18,6 @@ v11.4.0..v11.5.0	MG204	public.translations.objecttype	fp-code	R	as above
 v11.4.0..v11.5.0	MG305	public.translations.translations_pkey	fp-code	R	as above
 v11.4.0..v11.5.0	MG402	public.translations.idx_translations_updateat	cost	R	replaced by an index led by channelid; an empty table per 000152
 v11.6.0..v11.7.0	MG302	public.accesscontrolpolicies.idx_accesscontrolpolicies_name_type	fp-code	U	000159 renames duplicate names first; breaks only an older server inserting a duplicate parent policy name
-v11.6.0..v11.7.0	MG302	public.propertyfields.idx_propertyfields_unique_legacy	fp-schema	V	implied by the dropped idx_propertyfields_unique (GroupID, TargetID, Name WHERE DeleteAt = 0): same leading columns, a narrower predicate, so no row the old index allowed is refused
-v11.6.0..v11.7.0	MG302	public.propertyfields.idx_propertyfields_unique_typed	fp-schema	V	implied by the same dropped index: its columns are a superset and its predicate narrower
 v11.6.0..v11.7.0	MG402	public.propertyfields.idx_propertyfields_unique	cost	U	the replacement is partial (ObjectType = ''), so an older query that does not say ObjectType cannot use it; table size not known
 v11.7.0..v11.8.0	MG502	public.attributeview	fp-code	R	the view now keeps only user attributes; 000242 says older servers read user attributes from it
 v11.7.0..v11.8.0	MG004	000168_add_linked_field_id_to_property_fields.up.sql	ask	U	v11.7 shipped 000171 before 000168-000170 (a backport); shipped
