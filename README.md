@@ -90,7 +90,7 @@ what that cannot see:
 
 | Migrator | The old code uses a column when | It cannot see |
 |---|---|---|
-| Rails | it is not in the model's `ignored_columns` (Rails loads every column) | nothing: it errs toward "used" |
+| Rails | no model lists it in `ignored_columns` or `ignore_column` (Rails loads every column) | which model ignores it: any model ignoring a column of that name counts |
 | Prisma | `schema.prisma` has a field named like it or `@map`ped to it | raw SQL (`$queryRaw`) |
 | Drizzle | a schema file naming the table has it as a string | raw SQL, a column named in another file than its table |
 | Django | `models.py` has the field (a foreign key's without `_id`) or a `db_column` | `extra()`, raw SQL, models outside `models.py` |

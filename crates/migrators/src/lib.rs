@@ -543,6 +543,14 @@ impl Migrator {
             if def.with_table && !names_table.is_match(text) {
                 continue;
             }
+            // An ignore list is one statement that may span lines (a Rails array written one name per line).
+            if def.mode == "unless" {
+                if let Some(m) = patterns.iter().find_map(|p| p.find(text)) {
+                    let line = text[..m.start()].matches('\n').count() + 1;
+                    hits.push((path.clone(), u32::try_from(line).unwrap_or(u32::MAX)));
+                }
+                continue;
+            }
             let lines: Vec<&str> = text.lines().collect();
             for (n, line) in lines.iter().enumerate() {
                 let near = |w: usize| {
@@ -1003,6 +1011,32 @@ mod tests {
             ),
             ColumnUse::NotUsed
         );
+        // The same list over several lines, GitLab's helper, and a model under an add-on tree.
+        let ignores = |text: &str| {
+            used(
+                "rails",
+                &[("ee/app/models/user.rb", text)],
+                "users",
+                "legacy",
+            )
+        };
+        for text in [
+            "self.ignored_columns = [\n  \"other\",\n  \"legacy\",\n]\n",
+            "self.ignored_columns += %w(\n  legacy\n)\n",
+            "ignore_column :legacy, remove_with: '14.0', remove_after: '2021-05-22'\n",
+            "ignore_columns %i[\n  other\n  legacy\n], remove_with: '14.0', remove_after: '2021-05-22'\n",
+        ] {
+            assert_eq!(ignores(text), ColumnUse::NotUsed, "{text}");
+        }
+        // A list that closed before the name, or a helper ignoring another column, leaves it used.
+        for text in [
+            "self.ignored_columns = [\"other\"]\nscope :legacy, -> { where(legacy: true) }\n",
+            "ignore_column :other, remove_with: '14.0', remove_after: '2021-05-22'\ndef legacy; end\n",
+            "ignore_columns %i[other], remove_with: '14.0'\nvalidates :legacy, presence: true\n",
+            "self.ignored_columns = [\"legacy_id\"]\n",
+        ] {
+            assert_eq!(ignores(text), ColumnUse::UsedByDefault, "{text}");
+        }
         // Prisma: a field named like the column, or mapped to it.
         let schema = "prisma/schema.prisma";
         assert_eq!(

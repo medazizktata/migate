@@ -20,7 +20,9 @@ migrate_env = { RAILS_ENV = "production" }
 
 [references]
 # Rails loads every column and caches them; a live version stops using one only when its model lists it in
-# ignored_columns (self.ignored_columns = ["legacy"], += %w[legacy]).
-files = ["app/models/**/*.rb"]
-patterns = ['ignored_columns.*\b{column}\b']
+# ignored_columns (self.ignored_columns = ["legacy"], += %w[legacy], or an array over several lines) or a helper named
+# like it (ignore_column :legacy, remove_with: ...). The whole file is searched: on the helper's line, or inside the
+# bracket opened on it. Engines and add-on trees (ee/app/models) count too.
+files = ["**/app/models/**/*.rb"]
+patterns = ['\bignored?_columns?\b(?:.*|[^\n\[(]*[\[(][^\])]*)\b{column}\b']
 mode = "unless"
