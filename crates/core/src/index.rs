@@ -32,7 +32,25 @@ pub fn uncovered(findings: &mut [Finding], changes: &[Change], after: &[Object])
                 .iter()
                 .any(|a| matches!(a.detail, Detail::Column(_)) && a.name == *c)
         };
-        if on_table.is_empty() || !columns.iter().all(kept) {
+        let in_text = |c: &Change| {
+            let Change::Dropped(col) = c else {
+                return false;
+            };
+            let name = col.name.to_ascii_lowercase();
+            matches!(col.detail, Detail::Column(_))
+                && col.namespace == o.namespace
+                && col.parent.as_deref() == Some(table)
+                && gone
+                    .parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        IndexPart::Expression { sql, .. } => Some(sql),
+                        IndexPart::Column { .. } => None,
+                    })
+                    .chain(&gone.predicate)
+                    .any(|t| whole_words(&t.to_ascii_lowercase(), &name).next().is_some())
+        };
+        if on_table.is_empty() || !columns.iter().all(kept) || changes.iter().any(in_text) {
             continue;
         }
         let key = |p: &IndexPart| match p {
@@ -128,23 +146,28 @@ pub fn hinted(code: &[(String, String)], changes: &[Change]) -> Vec<Finding> {
 
 /// The 1-based lines of `text` where `name` is the index of a query hint.
 fn hints(text: &str, name: &str) -> Vec<u32> {
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
     // ASCII lowering keeps every byte offset.
     let lower = text.to_ascii_lowercase();
     let name = name.to_ascii_lowercase();
-    if name.is_empty() {
-        return Vec::new();
-    }
-    lower
-        .match_indices(&name)
-        .filter(|(at, _)| {
-            let end = at + name.len();
-            !lower[..*at].chars().next_back().is_some_and(word)
-                && !lower[end..].chars().next().is_some_and(word)
-                && is_hint(&lower[..*at], word)
-        })
-        .map(|(at, _)| u32::try_from(lower[..at].matches('\n').count() + 1).unwrap_or(u32::MAX))
+    whole_words(&lower, &name)
+        .filter(|at| is_hint(&lower[..*at], word))
+        .map(|at| u32::try_from(lower[..at].matches('\n').count() + 1).unwrap_or(u32::MAX))
         .collect()
+}
+
+fn word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '$'
+}
+
+/// The byte offsets where `name` stands as a whole identifier in `text`.
+fn whole_words<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(name)
+        .map(|(at, _)| at)
+        .filter(move |&at| {
+            !name.is_empty()
+                && !text[..at].chars().next_back().is_some_and(word)
+                && !text[at + name.len()..].chars().next().is_some_and(word)
+        })
 }
 
 /// Whether the text before an index's name (lowercase) ends in a hint naming it.
@@ -332,6 +355,60 @@ mod tests {
                 .any(|f| f.0 == "MG402" && f.1 == Severity::Note),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn an_index_whose_expression_or_predicate_used_a_dropped_column_stays_a_note() {
+        let with = |idx: &str, part: IndexPart, predicate: Option<&str>| {
+            let mut i = index(idx, &[]);
+            if let Detail::Index(x) = &mut i.detail {
+                x.parts = vec![part];
+                x.predicate = predicate.map(String::from);
+            }
+            i
+        };
+        let expr = |sql: &str| IndexPart::Expression {
+            sql: sql.into(),
+            descending: false,
+        };
+        let col = |name: &str| IndexPart::Column {
+            name: name.into(),
+            descending: false,
+        };
+        let cases = [
+            (
+                with("t_lower_a", expr("lower((A)::text)"), None),
+                Severity::Note,
+            ),
+            (
+                with("t_b_where_a", col("b"), Some("(a > 0)")),
+                Severity::Note,
+            ),
+            (
+                with("t_lower_ab", expr("lower(ab)"), None),
+                Severity::Warning,
+            ),
+        ];
+        for (idx, want) in cases {
+            let mut before = base();
+            before.push(idx.clone());
+            let b = snap(before);
+            let h = snap(
+                base()
+                    .into_iter()
+                    .filter(|o| o.name != "a" && o.name != "t_a_idx")
+                    .collect(),
+            );
+            let changes = diff(&b, &h);
+            let mut found = crate::diff::classify(&changes);
+            uncovered(&mut found, &changes, h.objects());
+            let got: Vec<_> = found
+                .iter()
+                .filter(|f| f.rule == "MG402" && f.object.ends_with(&idx.name))
+                .map(|f| f.severity)
+                .collect();
+            assert_eq!(got, [want], "{}: {found:?}", idx.name);
+        }
     }
 
     #[test]
