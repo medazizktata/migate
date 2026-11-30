@@ -42,3 +42,33 @@ The classes, in the order `run.py` decides them:
 
 MG411 (no lock timeout) fires on almost every `ALTER`, because no fixture sets one, so it counts only for the
 situations in `LOCK_CASES`.
+
+## Real release histories (`history.py`)
+
+The situations above are other tools' test cases. `history.py` asks the other question, how often migate alarms on
+changes that shipped fine. It replays Mattermost's PostgreSQL migrations release by release (v6.4.0 to v12.1.0, every
+`x.y.0` tag): one fixture per pair of consecutive releases, the older release's `.up.sql` files on `main`, the newer
+one's on `pr`. Mattermost writes that its schema stays compatible with older servers back to the last ESR, so each
+alarm is a false-positive candidate until the change is read.
+
+```
+GH=gh python3 -I corpus/history.py fetch /some/cache        # Mattermost's files: AGPL-3.0, keep them out of this repo
+python3 -I corpus/history.py run /some/dir/migate /some/cache /some/new/dir
+```
+
+`history-mattermost.tsv` classifies every error and warning of the run (MG411 and MG806 left out, as above), with the
+basis of each verdict: **V** I read the code or the SQL, **R** the project's own migration comment says so, **U**
+assumed. On 53 pairs, 10 changed no migration, 28 were quiet and 15 raised 41 alarms:
+
+| Class | Alarms | Meaning |
+|---|---|---|
+| true | 2 | the older release breaks: v9.8 still queried a table v9.9 dropped; v12.0 dropped a view the last ESR reads, and v12.1 put it back |
+| fp-schema | 8 | the schema alone shows the older release is unaffected, so migate could tell; each is a follow-up task |
+| fp-code | 12 | breaking by the schema, harmless because the older code never did the affected thing; only the base version's tests or code could show it |
+| ask | 16 | warnings that ask for a check migate cannot make: 9 out-of-order files (backports to a release branch), 7 enum values added |
+| cost | 3 | an index dropped with nothing left to serve its queries, on a small or empty table |
+
+The run has no seed rows, no old-app `test` and no Squawk, so it measures the schema diff and the sandbox's storage
+check only, not migate's primary mixed-version test. Calibrated with `--plant`: a planted `DROP COLUMN` of a base
+column raises MG201, a planted `ADD COLUMN IF NOT EXISTS` of the same column stays quiet, and `/usr/bin/true` as the
+binary is reported as giving no output.
