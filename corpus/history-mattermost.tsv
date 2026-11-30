@@ -1,12 +1,12 @@
 pair	rule	object	class	basis	why
-v6.5.0..v6.6.0	MG004	000076_upgrade_lastrootpostat.up.sql	ask	U	v6.5 shipped 000077 before 000076; the morph migrator runs pending files out of order and this release shipped; independence of the two files not checked
+v6.5.0..v6.6.0	MG004	000076_upgrade_lastrootpostat.up.sql	ask	V	000077, shipped first, drops users.acceptedservicetermsid; 000076 sets a default on channels.lastrootpostat: independent
 v6.6.0..v6.7.0	MG204	public.oauthapps.mattermostappid	fp-code	U	the same file sets a default '' with NOT NULL, so inserts that leave the column out still work; the old code is assumed never to write NULL
 v6.6.0..v6.7.0	MG209	public.oauthapps.mattermostappid	fp-code	U	as above: the default only changes inserts that leave the column out
-v6.7.0..v7.0.0	MG004	000081_threads_deleteat.up.sql	ask	U	v6.7 shipped 000082 before 000081 (a backport); shipped
+v6.7.0..v7.0.0	MG004	000081_threads_deleteat.up.sql	ask	V	000081 is an empty placeholder ("Replaced by 000083"): nothing to order
 v7.1.0..v7.2.0	MG205	public.channels.type	fp-code	U	varchar to an enum of the values the code writes (P, G, O, D); breaks only a writer of another value
 v7.1.0..v7.2.0	MG205	public.teams.type	fp-code	U	as above (I, O)
 v7.1.0..v7.2.0	MG205	public.uploadsessions.type	fp-code	U	as above (attachment, import)
-v7.5.0..v7.7.0	MG004	000094_threads_teamid.up.sql	ask	U	v7.5 shipped 000095 before 000094 (a backport); shipped
+v7.5.0..v7.7.0	MG004	000094_threads_teamid.up.sql	ask	V	000094 is an empty placeholder ("Replaced by 000096"): nothing to order
 v9.8.0..v9.9.0	MG101	public.trueupreviewhistory	true	V	v9.8.0's true_up_review_store.go selects from TrueUpReviewHistory; a v9.8 server on this schema fails that query
 v10.0.0..v10.1.0	MG402	public.remoteclusters.remote_clusters_site_url_unique	cost	V	no index on siteurl is left, so lookups by it scan the table; remoteclusters holds one row per connected server
 v11.4.0..v11.5.0	MG203	public.translations.state	fp-code	R	000152 says the table "should be empty": the feature was not live in the older release
@@ -16,10 +16,10 @@ v11.4.0..v11.5.0	MG402	public.translations.idx_translations_updateat	cost	R	repl
 v11.6.0..v11.7.0	MG302	public.accesscontrolpolicies.idx_accesscontrolpolicies_name_type	fp-code	U	000159 renames duplicate names first; breaks only an older server inserting a duplicate parent policy name
 v11.6.0..v11.7.0	MG402	public.propertyfields.idx_propertyfields_unique	cost	U	the replacement is partial (ObjectType = ''), so an older query that does not say ObjectType cannot use it; table size not known
 v11.7.0..v11.8.0	MG502	public.attributeview	fp-code	R	the view now keeps only user attributes; 000242 says older servers read user attributes from it
-v11.7.0..v11.8.0	MG004	000168_add_linked_field_id_to_property_fields.up.sql	ask	U	v11.7 shipped 000171 before 000168-000170 (a backport); shipped
-v11.7.0..v11.8.0	MG004	000169_create_linked_field_id_index.up.sql	ask	U	as above
-v11.7.0..v11.8.0	MG004	000170_add_property_groups_version.up.sql	ask	U	as above
-v11.7.0..v11.8.0	MG605	public.channel_type	ask	U	new values BO, BP; the old code is assumed to read the column as a string
+v11.7.0..v11.8.0	MG004	000168_add_linked_field_id_to_property_fields.up.sql	ask	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent
+v11.7.0..v11.8.0	MG004	000169_create_linked_field_id_index.up.sql	ask	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent
+v11.7.0..v11.8.0	MG004	000170_add_property_groups_version.up.sql	ask	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent
+v11.7.0..v11.8.0	MG605	public.channel_type	ask	U	new values BO, BP; the old code reads the column into a Go string type (checked at v11.7.0), so reading the row does not fail; what it does with the value was not checked
 v11.7.0..v11.8.0	MG605	public.permission_level	ask	U	new value admin; as above
 v11.8.0..v11.9.0	MG502	public.attributeview	fp-code	R	adds a case for a new field type (rank) the older release never wrote
 v11.8.0..v11.9.0	MG605	public.channel_bookmark_type	ask	U	new value board; as above
@@ -28,7 +28,7 @@ v11.10.0..v11.11.0	MG605	public.channel_type	ask	U	new value S; as above
 v11.11.0..v12.0.0	MG201	public.channelmembers.autotranslation	fp-code	V	v11.11.0's channel_store.go lists the ChannelMembers columns it reads and writes, and AutoTranslation is not among them
 v11.11.0..v12.0.0	MG501	public.attributeview	true	R	000242 in the next release rebuilds it: servers on the last ESR read user attributes from it, and "every one of those reads fails" without it
 v11.11.0..v12.0.0	MG605	public.property_field_type	ask	U	new value graph; as above
-v12.0.0..v12.1.0	MG004	000230_add_creator_to_permission_level.up.sql	ask	U	v12.0 shipped 000234 before 000230-000232 (a backport); shipped
-v12.0.0..v12.1.0	MG004	000231_create_health_findings.up.sql	ask	U	as above
-v12.0.0..v12.1.0	MG004	000232_create_healthfindings_lastseenat_index.up.sql	ask	U	as above
+v12.0.0..v12.1.0	MG004	000230_add_creator_to_permission_level.up.sql	ask	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent
+v12.0.0..v12.1.0	MG004	000231_create_health_findings.up.sql	ask	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent
+v12.0.0..v12.1.0	MG004	000232_create_healthfindings_lastseenat_index.up.sql	ask	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent
 v12.0.0..v12.1.0	MG605	public.permission_level	ask	U	new value creator; as above
