@@ -84,7 +84,7 @@ pub fn judge(
     }
     for table in rewritten {
         let explained = findings.iter().any(|f| {
-            matches!(f.rule, "MG206" | "MG208" | "MG217" | "MG107")
+            matches!(f.rule, "MG205" | "MG206" | "MG208" | "MG217" | "MG107")
                 && (f.object == *table || f.object.starts_with(&format!("{table}.")))
         });
         if !explained {
@@ -323,6 +323,23 @@ mod tests {
                 false
             ),
             [("MG107", Severity::Error)]
+        );
+        // A narrowing type change already says what rewrote it.
+        assert_eq!(
+            judged(
+                vec![Finding::new(
+                    "MG205",
+                    Severity::Error,
+                    "public.t.c",
+                    "type narrowed"
+                )],
+                "t=1",
+                "t=2",
+                &s,
+                &s,
+                false
+            ),
+            [("MG205", Severity::Error)]
         );
         assert!(judged(vec![], "t=1", "t=1,t_new=9", &s, &s, false).is_empty());
     }

@@ -2382,6 +2382,15 @@ fn postgres_a_table_the_migrations_rewrote_is_mg412() {
         assert_eq!(code, 0, "{second}: {out}{err}");
         assert!(!out.contains("MG412"), "{second}: {out}");
     }
+    // A narrowing type change rewrites the table too; its own error says so.
+    let second = "create type kind as enum ('x');\n\
+        alter table users alter column legacy type kind using legacy::kind;";
+    let (_, out, err) = sandbox_check(&pg_repo(second), &[]);
+    assert!(
+        out.contains("error   MG205  public.users.legacy"),
+        "{out}{err}"
+    );
+    assert!(!out.contains("MG412"), "{out}");
 }
 
 #[test]

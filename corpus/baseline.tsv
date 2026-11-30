@@ -29,12 +29,12 @@ serial-to-int	flagged as the tools expect	MG207/e public.orders.id; MG603/e publ
 drop-generated-expression	flagged as the tools expect, through Squawk (MG820)	MG217/e public.users.lname; MG411/w public.users; MG820/w ban-drop-generated-expression; MG810/n base tests
 alter-generated-expression	flagged as the tools expect	MG208/w public.users.lname; MG411/w public.users; MG810/n base tests
 alter-identity	flagged as the tools expect	MG604/e public.orders_total_seq; MG208/w public.orders.total; MG411/w public.orders; MG820/w ban-alter-identity; MG810/n base tests
-narrow-varchar	flagged as the tools expect	MG205/e public.users.country; MG411/w public.users; MG412/w public.users; MG820/w changing-column-type; MG820/w prefer-text-field; MG810/n base tests
-text-to-varchar	flagged as the tools expect	MG205/e public.users.description; MG411/w public.users; MG412/w public.users; MG820/w changing-column-type; MG820/w prefer-text-field; MG810/n base tests
+narrow-varchar	flagged as the tools expect	MG205/e public.users.country; MG411/w public.users; MG820/w changing-column-type; MG820/w prefer-text-field; MG810/n base tests
+text-to-varchar	flagged as the tools expect	MG205/e public.users.description; MG411/w public.users; MG820/w changing-column-type; MG820/w prefer-text-field; MG810/n base tests
 varchar-to-text	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG206/n public.users.country; MG810/n base tests
 int-to-bigint	flagged as the tools expect	MG206/w public.users.price; MG411/w public.users; MG820/w changing-column-type; MG810/n base tests
-numeric-precision-down	flagged as the tools expect	MG205/e public.users.credit_score; MG411/w public.users; MG412/w public.users; MG820/w changing-column-type; MG810/n base tests
-numeric-scale-change	flagged as the tools expect	MG205/e public.users.credit_score; MG411/w public.users; MG412/w public.users; MG820/w changing-column-type; MG810/n base tests
+numeric-precision-down	flagged as the tools expect	MG205/e public.users.credit_score; MG411/w public.users; MG820/w changing-column-type; MG810/n base tests
+numeric-scale-change	flagged as the tools expect	MG205/e public.users.credit_score; MG411/w public.users; MG820/w changing-column-type; MG810/n base tests
 numeric-precision-up	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG206/n public.users.credit_score; MG810/n base tests
 timestamp-precision-down	flagged as the tools expect	MG206/w public.users.deleted_at; MG411/w public.users; MG820/w changing-column-type; MG820/w prefer-timestamp-tz; MG810/n base tests
 inet-to-cidr	flagged as the tools expect	MG206/w public.users.ip; MG411/w public.users; MG820/w changing-column-type; MG810/n base tests
