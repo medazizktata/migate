@@ -10,6 +10,7 @@ pub mod engine;
 pub mod finding;
 pub mod hash;
 pub mod history;
+pub mod index;
 pub mod ledger;
 pub mod lock;
 pub mod order;

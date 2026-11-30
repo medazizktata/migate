@@ -127,7 +127,7 @@ add-column-then-set-default	passes as the tools expect	MG411/w public.users; MG2
 add-generated-virtual	passes as the tools expect	MG411/w public.users; MG208/n public.users.lname; MG810/n base tests
 add-fk-validate-separate	flagged (stricter than the tools)	MG303/e public.orders.orders_total_fk; MG411/w public.orders; MG411/w public.users; MG810/n base tests
 create-index-concurrently	passes as the tools expect	MG810/n base tests
-drop-index-concurrently	passes as the tools expect	MG402/n public.users.users_country; MG810/n base tests
+drop-index-concurrently	flagged (stricter than the tools)	MG402/w public.users.users_country; MG810/n base tests
 text-to-citext	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG206/n public.users.description; MG810/n base tests
 timestamp-to-timestamptz-utc	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG206/n public.users.deleted_at; MG810/n base tests
 timestamp-precision-up	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG820/w prefer-timestamp-tz; MG206/n public.users.deleted_at; MG810/n base tests

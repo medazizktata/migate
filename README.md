@@ -115,6 +115,9 @@ Changes the running app meets as values it never saw are warnings: a column no l
 value added (MG605), and on PostgreSQL a `json` column added to an existing table, which makes the app's
 `SELECT DISTINCT *` and `UNION` over that table fail, since `json` has no equality operator (MG220). A dropped foreign
 key is a warning (MG304), unless its column goes too or the same key is added back.
+A dropped index is a warning (MG402) when no index or key left on its table starts with its key: the running version's
+queries that used it read the whole table, a cause of several public outages. One the base version's code names in a
+query hint (SQLite's `INDEXED BY`, MySQL's `FORCE INDEX`) is an error (MG403): the engine refuses that query.
 On PostgreSQL, a sequence the migrations set at or below the largest value its column holds (a `RESTART`, a `setval`)
 is an error (MG604), when the sandbox's database holds rows there.
 A table made `UNLOGGED` is an error (MG215): a crash empties it, and replicas never get its rows.

@@ -266,8 +266,14 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG402",
         name: "drop-index",
-        description: "An index was dropped or changed. Queries that used it may slow down.",
+        description: "An index was dropped or changed. Queries that used it may slow down. A warning when an index is dropped from a table that stays and no index or key left there starts with its key: the running version's queries that used it read the whole table, and on a large table they pile up until the connections run out.",
         axes: "",
+    },
+    Rule {
+        id: "MG403",
+        name: "drop-hinted-index",
+        description: "An index was dropped that the running version's code names in a query hint (SQLite's INDEXED BY, MySQL's FORCE, USE or IGNORE INDEX). The engine refuses such a query once the index is gone, so the running app's query fails. Drop the hint in one release and the index in the next.",
+        axes: "B",
     },
     Rule {
         id: "MG411",
@@ -452,8 +458,8 @@ mod tests {
         // The rules the core's modules emit outside the classifier, which lists its own.
         for id in [
             "MG001", "MG002", "MG003", "MG004", "MG005", "MG006", "MG007", "MG104", "MG105",
-            "MG106", "MG213", "MG216", "MG214", "MG218", "MG220", "MG412", "MG413", "MG604",
-            "MG801", "MG807", "MG808",
+            "MG106", "MG213", "MG216", "MG214", "MG218", "MG220", "MG403", "MG412", "MG413",
+            "MG604", "MG801", "MG807", "MG808",
         ] {
             assert!(rule(id).is_some(), "{id} missing from the catalogue");
         }

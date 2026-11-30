@@ -524,6 +524,17 @@ pub fn run(
     if matches!(cfg.engine, Engine::Postgres) {
         migate_core::diff::json_columns(&mut findings, &changes);
     }
+    migate_core::index::uncovered(&mut findings, &changes, after.objects());
+    if changes
+        .iter()
+        .any(|c| matches!(c, Change::Dropped(o) if o.kind() == Kind::Index))
+    {
+        let code: Vec<(String, String)> = project::source_files(&base_dir)?
+            .into_iter()
+            .filter(|(path, _)| !migrator.matches(path))
+            .collect();
+        findings.extend(migate_core::index::hinted(&code, &changes));
+    }
     // A dropped column the base version's code still uses, by its ORM's rule (MG212); no marker accepts it.
     let dropped: Vec<&migate_core::schema::Object> = changes
         .iter()

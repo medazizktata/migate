@@ -1106,6 +1106,39 @@ fn dropping_a_column_the_old_code_still_queries_is_an_error_a_marker_cannot_acce
 }
 
 #[test]
+fn dropping_an_index_the_old_code_hints_is_an_error_and_an_unserved_one_a_warning() {
+    // Wikimedia, 2017: an index replaced while the running code forced it by name, and those queries failed.
+    let first = format!("{INIT}\nCREATE INDEX users_email ON users(email);");
+    let hinted = OLD_APP_WITHOUT_LEGACY.replace("FROM users", "FROM users INDEXED BY users_email");
+    let drop = "DROP INDEX users_email;";
+    let r = sandbox_repo_full(&untested(), &hinted, &first, drop);
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("error   MG403  main.users.users_email") && out.contains("old_app.py:4"),
+        "{out}"
+    );
+    // Nothing names it and nothing else serves its queries: a warning.
+    let r = sandbox_repo_full(&untested(), OLD_APP_WITHOUT_LEGACY, &first, drop);
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("warning MG402  main.users.users_email") && !out.contains("MG403"),
+        "{out}"
+    );
+    // A wider index on the same leading column takes over: a note.
+    let swap = format!("CREATE INDEX users_email_id ON users(email, id);\n{drop}");
+    let r = sandbox_repo_full(&untested(), OLD_APP_WITHOUT_LEGACY, &first, &swap);
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("note    MG402  main.users.users_email")
+            && out.contains("users_email_id starts with"),
+        "{out}"
+    );
+}
+
+#[test]
 fn renaming_a_column_the_old_code_still_uses_is_an_error() {
     // Buildkite, 2026: a rename with the safety override added, while the running code used the old name.
     let rename = "-- migate: contract drop-column users.legacy -- renamed, safe\nALTER TABLE users RENAME COLUMN legacy TO archived;";

@@ -529,7 +529,7 @@ fn finding(id: &'static str, o: &Object, message: String) -> Finding {
 }
 
 /// `namespace.table.column`, `namespace.table` and so on.
-fn label(o: &Object) -> String {
+pub(crate) fn label(o: &Object) -> String {
     match &o.parent {
         Some(p) => format!("{}.{p}.{}", o.namespace, o.name),
         None => format!("{}.{}", o.namespace, o.name),
