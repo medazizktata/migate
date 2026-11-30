@@ -62,16 +62,16 @@ assumed. On 53 pairs, 10 changed no migration, 29 were quiet and 14 raised 33 al
 
 | Class | Alarms | Meaning |
 |---|---|---|
-| true | 2 | the older release breaks: v9.8 still queried a table v9.9 dropped; v12.0 dropped a view the last ESR reads, and v12.1 put it back |
+| true | 3 | the older release breaks: v9.8 still queried a table v9.9 dropped; v12.0 dropped a view the last ESR reads, and v12.1 put it back; v11.7 refuses a duplicate policy name v11.6 still saves |
 | fp-schema | 0 | the schema alone shows the older release is unaffected, so migate could tell; the first run raised 8, all since fixed |
-| fp-code | 12 | breaking by the schema, judged harmless because the older code never did the affected thing; only the base version's tests or code could show it |
+| fp-code | 11 | breaking by the schema, judged harmless because the older code never did the affected thing; only the base version's tests or code could show it |
 | ask | 16 | warnings that ask for a check migate cannot make: 9 out-of-order files (backports to a release branch), 7 enum values added |
 | cost | 3 | an index dropped with nothing left to serve its queries, on a table that is small, empty or of unknown size |
 
-Only **true** is a confirmed verdict about the older release breaking. Of the 33 verdicts, 12 rest on the code or SQL
-(V), 7 on the project's own comments (R) and 14 are assumptions (U), among them 7 of the 16 **ask** alarms (what the
-old code does with an enum value it never met) and 6 of the 12 **fp-code** ones. So the run confirms 2 breaks; it
-does not show the other 31 harmless.
+Only **true** is a confirmed verdict about the older release breaking. Of the 33 verdicts, 18 rest on the code or SQL
+(V), 7 on the project's own comments (R) and 8 are assumptions (U): 7 of the 16 **ask** alarms (what the old
+code does with an enum value it never met) and the size of one table. So the run confirms 3 breaks; it does not show
+the other 30 harmless.
 
 The run has no seed rows, no old-app `test` and no Squawk, so it measures the schema diff and the sandbox's storage
 check only, not migate's primary mixed-version test. Calibrated with `--plant`: a planted `DROP COLUMN` of a base

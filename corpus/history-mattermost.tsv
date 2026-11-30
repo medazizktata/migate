@@ -1,11 +1,11 @@
 pair	rule	object	class	basis	why
 v6.5.0..v6.6.0	MG004	000076_upgrade_lastrootpostat.up.sql	ask	V	000077, shipped first, drops users.acceptedservicetermsid; 000076 sets a default on channels.lastrootpostat: independent
-v6.6.0..v6.7.0	MG204	public.oauthapps.mattermostappid	fp-code	U	the same file sets a default '' with NOT NULL, so inserts that leave the column out still work; the old code is assumed never to write NULL
-v6.6.0..v6.7.0	MG209	public.oauthapps.mattermostappid	fp-code	U	as above: the default only changes inserts that leave the column out
+v6.6.0..v6.7.0	MG204	public.oauthapps.mattermostappid	fp-code	V	v6.6.0's oauth_store.go inserts and updates MattermostAppID from a Go string, never NULL; the same file sets a default '' too
+v6.6.0..v6.7.0	MG209	public.oauthapps.mattermostappid	fp-code	V	as above: v6.6.0 always writes the column, so the new default never applies to its rows
 v6.7.0..v7.0.0	MG004	000081_threads_deleteat.up.sql	ask	V	000081 is an empty placeholder ("Replaced by 000083"): nothing to order
-v7.1.0..v7.2.0	MG205	public.channels.type	fp-code	U	varchar to an enum of the values the code writes (P, G, O, D); breaks only a writer of another value
-v7.1.0..v7.2.0	MG205	public.teams.type	fp-code	U	as above (I, O)
-v7.1.0..v7.2.0	MG205	public.uploadsessions.type	fp-code	U	as above (attachment, import)
+v7.1.0..v7.2.0	MG205	public.channels.type	fp-code	V	v7.1.0's Channel.IsValid refuses any type but O, P, D and G: the enum's values
+v7.1.0..v7.2.0	MG205	public.teams.type	fp-code	V	v7.1.0's Team.IsValid refuses any type but O and I: the enum's values
+v7.1.0..v7.2.0	MG205	public.uploadsessions.type	fp-code	V	v7.1.0's UploadType.IsValid refuses any type but attachment and import: the enum's values
 v7.5.0..v7.7.0	MG004	000094_threads_teamid.up.sql	ask	V	000094 is an empty placeholder ("Replaced by 000096"): nothing to order
 v9.8.0..v9.9.0	MG101	public.trueupreviewhistory	true	V	v9.8.0's true_up_review_store.go selects from TrueUpReviewHistory; a v9.8 server on this schema fails that query
 v10.0.0..v10.1.0	MG402	public.remoteclusters.remote_clusters_site_url_unique	cost	V	no index on siteurl is left, so lookups by it scan the table; remoteclusters holds one row per connected server
@@ -13,7 +13,7 @@ v11.4.0..v11.5.0	MG203	public.translations.state	fp-code	R	000152 says the table
 v11.4.0..v11.5.0	MG204	public.translations.objecttype	fp-code	R	as above
 v11.4.0..v11.5.0	MG305	public.translations.translations_pkey	fp-code	R	as above
 v11.4.0..v11.5.0	MG402	public.translations.idx_translations_updateat	cost	R	replaced by an index led by channelid; an empty table per 000152
-v11.6.0..v11.7.0	MG302	public.accesscontrolpolicies.idx_accesscontrolpolicies_name_type	fp-code	U	000159 renames duplicate names first; breaks only an older server inserting a duplicate parent policy name
+v11.6.0..v11.7.0	MG302	public.accesscontrolpolicies.idx_accesscontrolpolicies_name_type	true	V	v11.6.0 checks no name uniqueness in the store, the API or the model, so an older server saving a parent policy under a taken name now gets an error instead of a duplicate; an admin action, so minor
 v11.6.0..v11.7.0	MG402	public.propertyfields.idx_propertyfields_unique	cost	U	the replacement is partial (ObjectType = ''), so an older query that does not say ObjectType cannot use it; table size not known
 v11.7.0..v11.8.0	MG502	public.attributeview	fp-code	R	the view now keeps only user attributes; 000242 says older servers read user attributes from it
 v11.7.0..v11.8.0	MG004	000168_add_linked_field_id_to_property_fields.up.sql	ask	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent
