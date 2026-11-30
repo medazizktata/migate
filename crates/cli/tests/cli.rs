@@ -2385,6 +2385,36 @@ fn postgres_a_table_the_migrations_rewrote_is_mg412() {
 }
 
 #[test]
+fn postgres_an_index_the_migrations_dropped_and_built_again_is_no_rewrite() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create table posts (id serial primary key, message varchar(100));\n\
+        create index posts_txt on posts (lower(message));";
+    let widen = "alter table posts alter column message type varchar(200);";
+    let rebuilt = "create index posts_txt on posts (lower(message));";
+    for (second, level) in [
+        // The ALTER rebuilds the expression index under its lock.
+        (widen.to_string(), "warning"),
+        (format!("drop index posts_txt;\n{widen}\n{rebuilt}"), "note"),
+        (
+            format!(
+                "do $$ begin\n  drop index if exists posts_txt;\n  {widen}\nend $$;\n{rebuilt}"
+            ),
+            "note",
+        ),
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, &second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(
+            out.lines().any(|l| l.starts_with(level)
+                && l.contains("MG206")
+                && l.contains("public.posts.message")),
+            "{second}: {out}"
+        );
+        assert!(!out.contains("MG412"), "{second}: {out}");
+    }
+}
+
+#[test]
 fn postgres_a_table_made_unlogged_is_mg215() {
     let (code, out, err) = sandbox_check(&pg_repo("alter table users set unlogged;"), &[]);
     assert_eq!(code, 2, "{out}{err}");

@@ -17,7 +17,6 @@ v11.4.0..v11.5.0	MG203	public.translations.state	fp-code	R	000152 says the table
 v11.4.0..v11.5.0	MG204	public.translations.objecttype	fp-code	R	as above
 v11.4.0..v11.5.0	MG305	public.translations.translations_pkey	fp-code	R	as above
 v11.4.0..v11.5.0	MG402	public.translations.idx_translations_updateat	cost	R	replaced by an index led by channelid; an empty table per 000152
-v11.4.0..v11.5.0	MG412	public.translations	fp-schema	V	the primary key was dropped and added again under the same name, translations_pkey: a new index file under an old name reads as a rewrite
 v11.6.0..v11.7.0	MG302	public.accesscontrolpolicies.idx_accesscontrolpolicies_name_type	fp-code	U	000159 renames duplicate names first; breaks only an older server inserting a duplicate parent policy name
 v11.6.0..v11.7.0	MG302	public.propertyfields.idx_propertyfields_unique_legacy	fp-schema	V	implied by the dropped idx_propertyfields_unique (GroupID, TargetID, Name WHERE DeleteAt = 0): same leading columns, a narrower predicate, so no row the old index allowed is refused
 v11.6.0..v11.7.0	MG302	public.propertyfields.idx_propertyfields_unique_typed	fp-schema	V	implied by the same dropped index: its columns are a superset and its predicate narrower
@@ -34,7 +33,6 @@ v11.8.0..v11.9.0	MG605	public.property_field_type	ask	U	new value rank; as above
 v11.10.0..v11.11.0	MG605	public.channel_type	ask	U	new value S; as above
 v11.11.0..v12.0.0	MG201	public.channelmembers.autotranslation	fp-code	V	v11.11.0's channel_store.go lists the ChannelMembers columns it reads and writes, and AutoTranslation is not among them
 v11.11.0..v12.0.0	MG501	public.attributeview	true	R	000242 in the next release rebuilds it: servers on the last ESR read user attributes from it, and "every one of those reads fails" without it
-v11.11.0..v12.0.0	MG206	public.posts.message	fp-schema	V	000217 drops idx_posts_message_txt so the widening is metadata-only, and 000234 recreates it concurrently: a new index file under an old name reads as a rewrite
 v11.11.0..v12.0.0	MG605	public.property_field_type	ask	U	new value graph; as above
 v12.0.0..v12.1.0	MG004	000230_add_creator_to_permission_level.up.sql	ask	U	v12.0 shipped 000234 before 000230-000232 (a backport); shipped
 v12.0.0..v12.1.0	MG004	000231_create_health_findings.up.sql	ask	U	as above

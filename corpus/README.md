@@ -58,12 +58,12 @@ python3 -I corpus/history.py run /some/dir/migate /some/cache /some/new/dir
 
 `history-mattermost.tsv` classifies every error and warning of the run (MG411 and MG806 left out, as above), with the
 basis of each verdict: **V** I read the code or the SQL, **R** the project's own migration comment says so, **U**
-assumed. On 53 pairs, 10 changed no migration, 28 were quiet and 15 raised 41 alarms:
+assumed. On 53 pairs, 10 changed no migration, 28 were quiet and 15 raised 39 alarms:
 
 | Class | Alarms | Meaning |
 |---|---|---|
 | true | 2 | the older release breaks: v9.8 still queried a table v9.9 dropped; v12.0 dropped a view the last ESR reads, and v12.1 put it back |
-| fp-schema | 8 | the schema alone shows the older release is unaffected, so migate could tell; each is a follow-up task |
+| fp-schema | 6 | the schema alone shows the older release is unaffected, so migate could tell; each is a follow-up task |
 | fp-code | 12 | breaking by the schema, harmless because the older code never did the affected thing; only the base version's tests or code could show it |
 | ask | 16 | warnings that ask for a check migate cannot make: 9 out-of-order files (backports to a release branch), 7 enum values added |
 | cost | 3 | an index dropped with nothing left to serve its queries, on a small or empty table |

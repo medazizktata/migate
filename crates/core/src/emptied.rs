@@ -130,6 +130,35 @@ pub fn sets_time_zone(sql: &str) -> bool {
     })
 }
 
+/// The indexes and constraints `sql` drops by name (`DROP INDEX`, `ALTER TABLE ... DROP CONSTRAINT`), lower case and
+/// without their schema, including those in a `DO` block. Whatever stands under such a name afterwards, the
+/// migrations built themselves.
+pub fn dropped_by_name(sql: &str) -> Vec<String> {
+    let tokens = lex_with(sql, true);
+    let words: Vec<&Tok> = tokens.iter().map(|(_, t)| t).collect();
+    let at = |i: usize| words.get(i).copied();
+    let mut out = Vec::new();
+    for i in (0..words.len()).filter(|&i| {
+        words[i].is("DROP") && at(i + 1).is_some_and(|t| t.is("INDEX") || t.is("CONSTRAINT"))
+    }) {
+        let mut j = i + 2;
+        if at(j).is_some_and(|t| t.is("CONCURRENTLY")) {
+            j += 1;
+        }
+        if at(j).is_some_and(|t| t.is("IF")) && at(j + 1).is_some_and(|t| t.is("EXISTS")) {
+            j += 2;
+        }
+        while let Some((name, next)) = name_at(&words, j) {
+            out.push(name.rsplit('.').next().unwrap_or_default().to_lowercase());
+            if at(next) != Some(&Tok::Punct(',')) {
+                break;
+            }
+            j = next + 1;
+        }
+    }
+    out
+}
+
 /// Columns a top-level `UPDATE` with no `WHERE` and no `FROM` sets to one literal (a string, a number, `TRUE`,
 /// `FALSE`, `NULL`, `DEFAULT`) in every row, as `(line, table as written, column)`: whatever each row held there is
 /// gone. A value computed from the row (a backfill) keeps it. A table the same text creates first is left out.
@@ -256,6 +285,12 @@ pub(crate) fn statements(tokens: &[(u32, Tok)]) -> Vec<Vec<(u32, Tok, usize)>> {
 
 /// Words, quoted names and punctuation with their line; comments, strings and dollar-quoted text are dropped.
 pub(crate) fn lex(sql: &str) -> Vec<(u32, Tok)> {
+    lex_with(sql, false)
+}
+
+/// As [`lex`], and with `do_bodies` the body of each `DO $$ ... $$` block is read in place: it runs during the
+/// migration, where a function's body runs later or never.
+fn lex_with(sql: &str, do_bodies: bool) -> Vec<(u32, Tok)> {
     let c: Vec<char> = sql.chars().collect();
     let (mut i, mut line, mut out) = (0usize, 1u32, Vec::new());
     let ident = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$';
@@ -326,10 +361,18 @@ pub(crate) fn lex(sql: &str) -> Vec<(u32, Tok)> {
         {
             let tag: String = c[i..=tag_end].iter().collect();
             let body = tag_end + 1;
-            let close = (body..c.len())
+            let end = (body..c.len())
                 .find(|&j| c[j..].starts_with(&tag.chars().collect::<Vec<_>>()))
-                .map_or(c.len(), |j| j + tag.chars().count());
-            skip(&mut i, &mut line, close);
+                .unwrap_or(c.len());
+            if do_bodies && matches!(out.last(), Some((_, t)) if t.is("DO")) {
+                let text: String = c[body..end].iter().collect();
+                out.extend(
+                    lex_with(&text, true)
+                        .into_iter()
+                        .map(|(l, t)| (line + l - 1, t)),
+                );
+            }
+            skip(&mut i, &mut line, end + tag.chars().count());
         } else if ident(ch) {
             let start = i;
             while i < c.len() && ident(c[i]) {
@@ -419,7 +462,9 @@ pub fn replaced_all(added: &[(String, String)], before: &Snapshot) -> Vec<Findin
 
 #[cfg(test)]
 mod tests {
-    use super::{deleted_all, emptied_tables, overwritten, replaced_all, sets_time_zone};
+    use super::{
+        deleted_all, dropped_by_name, emptied_tables, overwritten, replaced_all, sets_time_zone,
+    };
     use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily};
 
     fn found(sql: &str) -> Vec<(u32, String)> {
@@ -519,6 +564,18 @@ mod tests {
         ] {
             assert!(!sets_time_zone(sql), "{sql}");
         }
+    }
+
+    #[test]
+    fn indexes_and_constraints_dropped_by_name_are_read_in_do_blocks_too() {
+        let sql = "DROP INDEX CONCURRENTLY IF EXISTS public.Idx_A, idx_b;\n\
+            alter table t drop constraint t_pkey;\n\
+            DO $$\nBEGIN\n  IF true THEN\n    DROP INDEX IF EXISTS idx_c;\n  END IF;\nEND $$;\n\
+            -- DROP INDEX idx_comment;\n\
+            select 'drop index idx_string';\n\
+            create function f() returns void language sql as $$ drop index idx_later $$;\n\
+            DO $outer$ BEGIN EXECUTE $q$ drop index idx_dynamic $q$; END $outer$;";
+        assert_eq!(dropped_by_name(sql), ["idx_a", "idx_b", "t_pkey", "idx_c"]);
     }
 
     #[test]

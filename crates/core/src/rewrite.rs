@@ -20,18 +20,25 @@ pub fn judge(
     before: &Snapshot,
     after: &Snapshot,
     zone_given: bool,
+    dropped: &[String],
 ) {
     fn files(s: &str) -> BTreeMap<&str, &str> {
         s.split(',').filter_map(|e| e.split_once('=')).collect()
     }
+    // An index the migrations dropped by name and built again has a new file of their own making, not a rewrite's.
+    // shortcut: one a later ALTER in the same change rebuilds as well is excused too; tell them apart if seen.
+    let rebuilt_by_name = |table: &str, rel: &str| {
+        table.rsplit_once('.').is_none_or(|(_, t)| t != rel)
+            && dropped.iter().any(|d| d == &rel.to_lowercase())
+    };
     let rewritten: BTreeSet<&String> = storage_before
         .iter()
         .filter(|(table, was)| {
             storage_after.get(*table).is_some_and(|now| {
                 let now = files(now);
-                files(was)
-                    .iter()
-                    .any(|(rel, file)| now.get(rel).is_some_and(|f| f != file))
+                files(was).iter().any(|(rel, file)| {
+                    now.get(rel).is_some_and(|f| f != file) && !rebuilt_by_name(table, rel)
+                })
             })
         })
         .map(|(table, _)| table)
@@ -177,6 +184,7 @@ mod tests {
             before,
             after,
             zone,
+            &[],
         );
         findings.into_iter().map(|f| (f.rule, f.severity)).collect()
     }
@@ -202,9 +210,35 @@ mod tests {
             judged(change(), "t=1,t_i=2", "t=1,t_i=3", &b, &a, false),
             [("MG206", Severity::Warning)]
         );
+        // An index the migrations dropped by name and built again: their own new file, not a rewrite. The table's
+        // own file is never excused.
+        for (was, now, want) in [
+            ("t=1,t_i=2", "t=1,t_i=3", Severity::Note),
+            ("t=1,t_i=2", "t=4,t_i=3", Severity::Warning),
+        ] {
+            let mut f = change();
+            judge(
+                &mut f,
+                &storage(was),
+                &storage(now),
+                &b,
+                &a,
+                false,
+                &["t_i".into(), "t".into()],
+            );
+            assert_eq!(f[0].severity, want, "{was} -> {now}");
+        }
         // No storage told (another engine): nothing changes.
         let mut f = change();
-        judge(&mut f, &BTreeMap::new(), &BTreeMap::new(), &b, &a, false);
+        judge(
+            &mut f,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &b,
+            &a,
+            false,
+            &[],
+        );
         assert_eq!(f[0].severity, Severity::Warning);
     }
 

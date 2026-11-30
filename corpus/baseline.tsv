@@ -11,7 +11,7 @@ add-required-column-rows	flagged as the tools expect	MG803/e head migrations; MG
 add-required-column-with-default	passes as the tools expect	MG411/w public.users; MG210/n public.users.flag; MG810/n base tests
 add-required-then-drop-default	flagged as the tools expect	MG203/e public.users.score; MG411/w public.users; MG820/w ban-drop-default; MG820/w prefer-bigint-over-int; MG810/n base tests
 add-required-null-default	flagged as the tools expect	MG203/e public.users.z; MG411/w public.users; MG820/w prefer-bigint-over-int; MG810/n base tests
-add-pk-column	flagged as the tools expect	MG203/e public.orders.c; MG305/e public.orders.orders_pkey; MG411/w public.orders; MG412/w public.orders; MG820/w adding-serial-primary-key-field; MG820/w ban-drop-constraint; MG810/n base tests
+add-pk-column	flagged as the tools expect	MG203/e public.orders.c; MG305/e public.orders.orders_pkey; MG411/w public.orders; MG820/w adding-serial-primary-key-field; MG820/w ban-drop-constraint; MG810/n base tests
 add-nullable-column	passes as the tools expect	MG411/w public.users; MG210/n public.users.nickname; MG810/n base tests
 add-column-positional	missed (a note only)	MG411/w public.users; MG820/w prefer-bigint-over-int; MG210/n public.users.extra; MG810/n base tests
 add-column-volatile-default	flagged as the tools expect	MG411/w public.users; MG412/w public.users; MG820/w adding-field-with-default; MG210/n public.users.token; MG810/n base tests

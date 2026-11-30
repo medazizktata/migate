@@ -663,6 +663,11 @@ pub fn run(
         &before,
         &after,
         zone_given,
+        &added
+            .iter()
+            .filter(|(p, _)| p.ends_with(".sql"))
+            .flat_map(|(_, sql)| migate_core::emptied::dropped_by_name(sql))
+            .collect::<Vec<_>>(),
     );
     match (&cfg.test, migrated) {
         (Some(test), true) => {
