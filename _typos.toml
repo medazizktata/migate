@@ -8,6 +8,7 @@ predicat = "predicat"
 tabel = "tabel"
 postgress = "postgress"   # crates/cli/tests/cli.rs: an engine name typo must be refused
 doub = "doub"   # SQLite's type-affinity rule: a declared type containing "DOUB" is REAL
+inventario = "inventario"   # a project named in docs/research/corpus-sources/incidents.md
 
 [files]
 extend-exclude = [

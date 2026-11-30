@@ -1,0 +1,356 @@
+[
+ {
+  "id": "sh-enum-value-removed-by-type-swap",
+  "title": "Remove an enum value by swapping in a new type and remapping rows (USING CASE)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate type order_status as enum ('new', 'paid', 'void');\nalter table orders add column status order_status not null default 'new';\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\nupdate orders set status = 'void' where id = 2;\n",
+  "change": "alter type order_status rename to order_status_old;\ncreate type order_status as enum ('new', 'paid');\nalter table orders alter column status drop default;\nalter table orders alter column status type order_status using (case when status::text = 'void' then 'new' else status::text end)::order_status;\nalter table orders alter column status set default 'new';\ndrop type order_status_old;",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG601"
+  ],
+  "note": "The old app still writes 'void' (now refused); the row holding it is rewritten to 'new'. Prisma's generated form for a removed enum value.",
+  "sources": [
+   [
+    "Cal.diy",
+    "packages/prisma/migrations/20260305043434_remove_routing_forms/migration.sql@ae027bb",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-fk-on-delete-restrict-to-cascade",
+  "title": "Re-create a foreign key under the same name with ON DELETE CASCADE instead of RESTRICT",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders drop constraint orders_user_id_fkey,\n  add constraint orders_user_id_fkey foreign key (user_id) references users(id) on delete cascade;",
+  "verdict": "unsafe",
+  "axis": "D",
+  "expect": [
+   "MG303"
+  ],
+  "note": "Deleting a user now deletes their orders; the old app's delete used to be refused. The same name hides the change from a name-based diff.",
+  "sources": [
+   [
+    "Cal.diy",
+    "packages/prisma/migrations/20220628190334_adds_missing_oncascades/migration.sql@ae027bb",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-fk-on-delete-cascade-to-restrict",
+  "title": "Re-create a foreign key under the same name with ON DELETE RESTRICT instead of CASCADE",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table orders drop constraint orders_user_id_fkey,\n  add constraint orders_user_id_fkey foreign key (user_id) references users(id) on delete cascade;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders drop constraint orders_user_id_fkey,\n  add constraint orders_user_id_fkey foreign key (user_id) references users(id) on delete restrict;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG303"
+  ],
+  "note": "The old app's delete of a user with orders now fails.",
+  "sources": [
+   [
+    "Cal.diy",
+    "packages/prisma/migrations/20211217201940_upgrade_to_v3/migration.sql@ae027bb",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-surrogate-pk-to-composite",
+  "title": "Drop a surrogate id and make two columns the primary key",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table user_tags (id serial primary key, user_id int not null references users(id), tag text not null);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into user_tags (user_id, tag) values (1, 'vip'), (2, 'new');\n",
+  "change": "alter table user_tags drop constraint user_tags_pkey,\n  drop column id,\n  add constraint user_tags_pkey primary key (user_id, tag);",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG201",
+   "MG305"
+  ],
+  "note": "The old app reads and orders by user_tags.id.",
+  "sources": [
+   [
+    "Cal.diy",
+    "packages/prisma/migrations/20230216171757_host_user_id_event_type_id/migration.sql@ae027bb",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-rename-plain-index",
+  "title": "Rename a non-unique index (an ORM's naming-convention change)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate index orders_user_idx on orders(user_id);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter index orders_user_idx rename to orders_user_id_idx;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "No query names a plain index; migate should not report it as dropped (MG402).",
+  "sources": [
+   [
+    "Cal.diy",
+    "packages/prisma/migrations/20220305233635_rename_indexes/migration.sql@ae027bb",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-rename-index-backing-unique",
+  "title": "Rename the index behind a UNIQUE constraint (PostgreSQL renames the constraint with it)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add constraint \"users.email_unique\" unique (email);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter index \"users.email_unique\" rename to users_email_key;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG302",
+   "MG305",
+   "MG304"
+  ],
+  "note": "Same effect as rename-constraint (an ON CONFLICT ON CONSTRAINT or error-name match breaks), reached through ALTER INDEX.",
+  "sources": [
+   [
+    "Cal.diy",
+    "packages/prisma/migrations/20220305233635_rename_indexes/migration.sql@ae027bb",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-guarded-add-column-noop",
+  "title": "Add a column guarded by IF NOT EXISTS / a DO block, on a database that already has it",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column if not exists name text;\ndo $$ begin\n  if not exists (select 1 from information_schema.columns where table_name = 'users' and column_name = 'nice') then\n    alter table users add column nice boolean;\n  end if;\nend $$;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "Idempotent migrations written for installs at different versions; nothing changes here.",
+  "sources": [
+   [
+    "Mattermost",
+    "server/channels/db/migrations/postgres/000001_create_teams.up.sql@cec85ac",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-set-autovacuum-params",
+  "title": "Tune a table's autovacuum storage parameters",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders set (autovacuum_vacuum_scale_factor = 0.1, autovacuum_analyze_scale_factor = 0.05);",
+  "verdict": "safe",
+  "axis": "L",
+  "expect": [],
+  "note": "Takes SHARE UPDATE EXCLUSIVE, which does not block reads or writes, and rewrites nothing: neither MG411 nor MG412 should fire.",
+  "sources": [
+   [
+    "Mattermost",
+    "server/channels/db/migrations/postgres/000111_update_vacuuming.up.sql@cec85ac",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-widen-varchar",
+  "title": "Widen a varchar limit (20 -> 40)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users alter column country type varchar(40);",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "No rewrite, no value can stop fitting (Sentry's migration guide lists it as a safe type change).",
+  "sources": [
+   [
+    "Sentry docs",
+    "develop.sentry.dev/backend/application-domains/database-migrations/",
+    "safe"
+   ]
+  ]
+ },
+ {
+  "id": "sh-text-to-jsonb",
+  "title": "text -> jsonb USING col::jsonb",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add column prefs text;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\nupdate users set prefs = '{\"theme\": \"dark\",  \"lang\": \"fr\"}' where id = 1;\n",
+  "change": "alter table users alter column prefs type jsonb using prefs::jsonb;",
+  "verdict": "unsafe",
+  "axis": "BLF",
+  "expect": [
+   "MG205",
+   "MG206"
+  ],
+  "note": "Stricter type: the old app's non-JSON writes are refused; values read back normalised (whitespace, key order). Rewrites the table.",
+  "sources": [
+   [
+    "Mattermost",
+    "server/channels/db/migrations/postgres/000059_upgrade_users_v6.0.up.sql@cec85ac",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-table-swap-sequence-restart",
+  "title": "Rebuild a table by copy-and-rename; the new serial sequence starts at 1 below the copied ids",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table orders_new (id serial primary key, user_id int references users(id), total bigint);\ninsert into orders_new select * from orders;\ndrop table orders;\nalter table orders_new rename to orders;",
+  "verdict": "unsafe",
+  "axis": "C",
+  "expect": [
+   "MG604"
+  ],
+  "note": "Rows survive, but the next insert takes id 1, which exists. Also widens total and drops any grants on orders. The primary key is left named orders_new_pkey.",
+  "sources": [
+   [
+    "Synapse",
+    "synapse/storage/schema/main/delta/18/server_keys_bigger_ints.sql@850d8c6",
+    "pattern (keyed by text there; the sequence is this variant's)"
+   ]
+  ]
+ },
+ {
+  "id": "sh-dedupe-then-unique",
+  "title": "Delete duplicate rows, then add a unique index",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into users (email, name) values ('a@x', 'Ann again');\n",
+  "change": "delete from users a using users b where a.email = b.email and a.id > b.id;\ncreate unique index users_email_key on users(email);",
+  "verdict": "unsafe",
+  "axis": "BDF",
+  "expect": [
+   "MG302",
+   "MG105"
+  ],
+  "note": "A WHERE-bearing DELETE no linter flags loses a row; the old app's duplicate inserts then fail.",
+  "sources": [
+   [
+    "Synapse",
+    "synapse/storage/schema/main/delta/16/remove_duplicates.sql@850d8c6",
+    "pattern"
+   ],
+   [
+    "Synapse",
+    "synapse/storage/schema/main/delta/16/unique_constraints.sql@850d8c6",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-backfill-with-where",
+  "title": "Backfill NULLs with an UPDATE that has a WHERE",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\nupdate users set name = null where id = 2;\n",
+  "change": "update users set name = 'anon' where name is null;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "Fills values, loses none: neither MG107 (has a WHERE) nor MG106 (more values, not fewer) should fire.",
+  "sources": [
+   [
+    "Mattermost",
+    "server/channels/db/migrations/postgres/000066_upgrade_posts_v6.0.up.sql@cec85ac",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-default-now-not-null",
+  "title": "Add a NOT NULL timestamptz column with DEFAULT now()",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders add column created_at timestamptz not null default now();",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "now() is stable, not volatile: PostgreSQL 11+ stores one default, no rewrite (MG412 should stay quiet).",
+  "sources": [
+   [
+    "Lemmy",
+    "migrations/*/up.sql@1e2cbf9 (published timestamptz NOT NULL DEFAULT now())",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-sync-trigger-new-column",
+  "title": "Add a column and a trigger that copies the old column into it (first step of a rename)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column display_name text;\nupdate users set display_name = name;\ncreate function users_sync_display_name() returns trigger language plpgsql as $$ begin new.display_name := new.name; return new; end $$;\ncreate trigger users_sync_display_name before insert or update on users for each row execute function users_sync_display_name();",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [
+   "MG210"
+  ],
+  "note": "The trigger writes only a column the old app does not know; it cannot reject or alter the old app's writes. A warning from MG503 here is stricter than the practice.",
+  "sources": [
+   [
+    "GitLab",
+    "rename_column_concurrently / cleanup_concurrent_column_rename helpers in db/post_migrate@d7b9a61",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-view-append-column",
+  "title": "CREATE OR REPLACE VIEW appending a column at the end",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate view user_names as select id, name from users;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create or replace view user_names as select id, name, email from users;",
+  "verdict": "safe",
+  "axis": "B",
+  "expect": [],
+  "note": "PostgreSQL only allows appending; readers naming columns are unaffected (positional SELECT * readers are add-column-positional's case).",
+  "sources": [
+   [
+    "Lemmy",
+    "migrations/*/up.sql@1e2cbf9 (180 view statements)",
+    "pattern"
+   ]
+  ]
+ },
+ {
+  "id": "sh-rename-column-under-view",
+  "title": "Rename a column a view selects: the view keeps its old output name",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate view user_names as select id, name from users;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users rename column name to display_name;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG201",
+   "MG212"
+  ],
+  "note": "Readers of users.name break; readers of user_names.name do not (the view's column stays 'name'). MG502 should not fire.",
+  "sources": [
+   [
+    "Lemmy",
+    "migrations/2021-03-09-171136_split_user_table_2/up.sql@1e2cbf9",
+    "pattern"
+   ]
+  ]
+ }
+]

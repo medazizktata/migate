@@ -1,0 +1,900 @@
+[
+ {
+  "id": "pg18-generated-no-keyword",
+  "title": "Add a generated column with neither STORED nor VIRTUAL",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column lname text generated always as (lower(name));",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG208",
+   "MG701",
+   "MG803"
+  ],
+  "note": "Same text, two meanings: an author on 18 who drops the keyword ships a statement 17 rejects.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/18.0/ (Utility Commands: virtual generated columns, the default)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-createtable.html (GENERATED ALWAYS AS)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/17/sql-createtable.html (The keyword STORED is required)",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {
+   "15-17": "syntax error: STORED is required (MG803 in the sandbox, MG701 with target_version)",
+   "18-19": "a virtual column, no rewrite (MG208 as a note)"
+  }
+ },
+ {
+  "id": "pg18-virtual-generated-user-function",
+  "title": "Virtual generated column over a user-defined function",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate function norm(t text) returns text immutable language sql as 'select lower(t)';\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column n text generated always as (norm(name)) virtual;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "Pair with the STORED form as the passing control.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/ddl-generated-columns.html (restrictions: virtual columns and user-defined functions)",
+    ""
+   ]
+  ],
+  "pg_versions": "18-19",
+  "by_version": {
+   "15-17": "syntax error (no VIRTUAL)",
+   "18-19": "error: a virtual column may use only built-in functions and types",
+   "15-19 with STORED": "works, rewrites the table (MG208, MG412)"
+  }
+ },
+ {
+  "id": "enum-add-value-used-same-transaction",
+  "title": "Add an enum value and use it in the same transaction",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate type mood as enum ('sad', 'ok', 'happy');\nalter table users add column mood mood;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "begin;\nalter type mood add value 'ecstatic';\nupdate users set mood = 'ecstatic' where id = 1;\ncommit;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803",
+   "MG605"
+  ],
+  "note": "What every migration tool that wraps a file in one transaction meets. The begin/commit stands in for the tool's transaction.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertype.html (Notes: cannot be used until after the transaction has been committed)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/11/sql-altertype.html (Notes: cannot be executed inside a transaction block)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/12.0/ (Allow enumerated values to be added more flexibly)",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {
+   "11": "ADD VALUE itself is refused in a transaction block",
+   "12-19": "ADD VALUE runs; using the new value before commit fails"
+  }
+ },
+ {
+  "id": "pg17-enum-created-and-extended-same-transaction",
+  "title": "Create an enum, extend it and use the new value in one transaction",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "begin;\ncreate type tier as enum ('free');\nalter type tier add value 'pro';\nalter table users add column tier tier default 'pro';\ncommit;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "Not syntax, so MG701 cannot see it: with the sandbox on 17 and production on 16 only MG806 is raised. A gap candidate.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/17.0/ (Allow the use of an ENUM added via ALTER TYPE if the type was created in the same transaction)",
+    ""
+   ]
+  ],
+  "pg_versions": "17-19",
+  "by_version": {
+   "15-16": "fails: the value added in this transaction cannot be used",
+   "17-19": "works"
+  }
+ },
+ {
+  "id": "pg18-check-named-like-auto-not-null",
+  "title": "Add a CHECK whose name is the one 18 gives the column's NOT NULL",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add constraint users_email_not_null check (email is not null);",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "U: inferred from NOT NULL being stored in pg_constraint with names (18), unique constraint names per table (11), and BUG #19393's name pattern. Squawk's set-not-null recipe often names its helper check this way.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/18.0/ (Store column NOT NULL specifications in pg_constraint)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/11.0/ (Fully enforce uniqueness of table and domain constraint names)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/message-id/19393-6a82427485a744cf%40postgresql.org",
+    ""
+   ]
+  ],
+  "pg_versions": "18-19",
+  "by_version": {
+   "15-17": "works (MG301 for the new check)",
+   "18-19": "expected to fail: the name is taken by the NOT NULL constraint (unverified, calibrate first)"
+  }
+ },
+ {
+  "id": "pg18-not-null-not-valid-then-validate",
+  "title": "Add NOT NULL as NOT VALID, backfill, validate (the 18 way)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into users (email) values ('c@x');\n",
+  "change": "alter table users add constraint users_name_nn not null name not valid;\nupdate users set name = 'x' where name is null;\nalter table users validate constraint users_name_nn;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG204",
+   "MG701"
+  ],
+  "note": "Lock-safe on 18+, still breaking for an old app writing NULL (MG204). Compare set-not-null-via-check, the pre-18 recipe.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (ADD table_constraint NOT VALID; VALIDATE CONSTRAINT acquires SHARE UPDATE EXCLUSIVE)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/17/sql-createtable.html (table_constraint has no NOT NULL)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/18.0/ (Allow ALTER TABLE to set the NOT VALID attribute of NOT NULL constraints)",
+    ""
+   ]
+  ],
+  "pg_versions": "18-19",
+  "by_version": {
+   "15-17": "syntax error: NOT NULL is not a table constraint before 18",
+   "18-19": "no scan while adding; VALIDATE takes SHARE UPDATE EXCLUSIVE and scans"
+  }
+ },
+ {
+  "id": "pg19-check-not-enforced-then-enforced",
+  "title": "Add a CHECK as NOT ENFORCED, then enforce it",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add constraint price_pos check (price > 0) not enforced;\nalter table users alter constraint price_pos enforced;",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG301"
+  ],
+  "note": "Does migate see a NOT ENFORCED check as a constraint at all? MG301 on the second statement is the question.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/18.0/ (Allow CHECK and foreign key constraints to be specified as NOT ENFORCED)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/19.0/ (Allow ALTER TABLE ALTER CONSTRAINT ... [NOT] ENFORCED for CHECK constraints)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (ALTER CONSTRAINT)",
+    ""
+   ]
+  ],
+  "pg_versions": "19",
+  "by_version": {
+   "15-17": "syntax error (NOT ENFORCED)",
+   "18": "ADD works; ALTER CONSTRAINT ... ENFORCED on a CHECK is refused",
+   "19": "ENFORCED verifies existing rows (a scan; lock level not documented)"
+  }
+ },
+ {
+  "id": "attach-partition-scan",
+  "title": "Attach a populated table as a partition, no matching CHECK",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table events (id int, at date not null) partition by range (at);\ncreate table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\ncreate table events_2026 (id int, at date not null);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into events values (1,'2025-06-01');\ninsert into events_2026 values (2,'2026-03-01');\n",
+  "change": "alter table events attach partition events_2026 for values from ('2026-01-01') to ('2027-01-01');",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG216",
+   "MG411"
+  ],
+  "note": "The corpus has no ATTACH at all.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (ATTACH PARTITION)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/12.0/ (ALTER TABLE ATTACH PARTITION is now performed with reduced locking requirements)",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {
+   "11": "ACCESS EXCLUSIVE on the parent",
+   "12-19": "SHARE UPDATE EXCLUSIVE on the parent, ACCESS EXCLUSIVE on the attached table, full scan"
+  }
+ },
+ {
+  "id": "attach-partition-with-check",
+  "title": "Attach after adding a CHECK that matches the bound",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table events (id int, at date not null) partition by range (at);\ncreate table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\ncreate table events_2026 (id int, at date not null);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into events values (1,'2025-06-01');\ninsert into events_2026 values (2,'2026-03-01');\n",
+  "change": "alter table events_2026 add constraint events_2026_bound check (at >= '2026-01-01' and at < '2027-01-01');\nalter table events attach partition events_2026 for values from ('2026-01-01') to ('2027-01-01');",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [
+   "MG216"
+  ],
+  "note": "Expect MG216 as a note; the ADD CHECK still scans events_2026 under ACCESS EXCLUSIVE (use NOT VALID + VALIDATE in production).",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (ATTACH PARTITION: avoid this scan by adding a valid CHECK constraint)",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {}
+ },
+ {
+  "id": "detach-concurrently-then-reattach",
+  "title": "Detach a range partition concurrently and attach it back",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table events (id int, at date not null) partition by range (at);\ncreate table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into events values (1,'2025-06-01');\n",
+  "change": "alter table events detach partition events_2025 concurrently;\nalter table events attach partition events_2025 for values from ('2025-01-01') to ('2026-01-01');",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG216",
+   "MG411"
+  ],
+  "note": "Hash partitions lost the added CHECK in the minor releases after 2025-10-11 on 14-18 too (exact minor versions not checked).",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/18/sql-altertable.html (DETACH ... CONCURRENTLY: A CHECK constraint that duplicates the partition constraint is added)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (sentence removed)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/message-id/E1v7eN0-001Cak-2W%40gemulon.postgresql.org",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {
+   "14-18": "the detach adds a CHECK matching the bound (range/list), so the re-attach skips its scan",
+   "19": "no CHECK is added, the re-attach scans"
+  }
+ },
+ {
+  "id": "pg18-set-unlogged-partitioned",
+  "title": "SET UNLOGGED on a partitioned table",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table events (id int, at date not null) partition by range (at);\ncreate table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into events values (1,'2025-06-01');\n",
+  "change": "alter table events set unlogged;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "R for the exact error text.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/18.0/ (Disallow unlogged partitioned tables)",
+    ""
+   ]
+  ],
+  "pg_versions": "18-19",
+  "by_version": {
+   "15-17": "a no-op: nothing changes (MG215 would be a false alarm)",
+   "18-19": "refused"
+  }
+ },
+ {
+  "id": "add-column-constrained-domain",
+  "title": "Add a column of a domain with a CHECK, constant default",
+  "engine": "pg",
+  "before": "create domain posint as int check (value > 0);\ncreate table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders add column qty posint default 1;",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG412",
+   "MG411"
+  ],
+  "note": "Rewrites although the default is a constant. A fast default for this was committed on 2026-03-12 and reverted on 2026-06-08, so 19.0 still rewrites.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (Notes: a column with a domain data type that has constraints)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/message-id/E1w0oAp-003fmX-2Z%40gemulon.postgresql.org",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://github.com/postgres/postgres/commit/a0354e29c41a",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {}
+ },
+ {
+  "id": "add-identity-column",
+  "title": "Add an identity column to a populated table",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column seq bigint generated always as identity;",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG208",
+   "MG412",
+   "MG411"
+  ],
+  "note": "The corpus has add-serial-column and alter-identity (an existing column), not this.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (Notes: an identity column will cause the entire table and its indexes to be rewritten)",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {}
+ },
+ {
+  "id": "pg18-set-expression-virtual",
+  "title": "Change a virtual generated column's expression",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add column lname text generated always as (lower(name)) virtual;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users alter column lname set expression as (upper(name));",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG208"
+  ],
+  "note": "No rewrite (MG208 as a note); the old app reads different values.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (SET EXPRESSION AS)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/17.0/ (Allow ALTER TABLE to change a column's generation expression)",
+    ""
+   ]
+  ],
+  "pg_versions": "18-19",
+  "by_version": {}
+ },
+ {
+  "id": "pg19-set-expression-virtual-with-check",
+  "title": "Change a virtual column's expression when a CHECK uses it",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add column lname text generated always as (lower(name)) virtual check (lname <> '');\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users alter column lname set expression as (upper(name));",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG208"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/19.0/ (Allow ALTER TABLE ... COLUMN SET EXPRESSION to succeed on virtual columns with CHECK constraints)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-altertable.html (SET EXPRESSION AS)",
+    ""
+   ]
+  ],
+  "pg_versions": "19",
+  "by_version": {
+   "18": "refused",
+   "19": "allowed; scans the table to check the constraint"
+  }
+ },
+ {
+  "id": "pg17-expression-index-search-path",
+  "title": "Expression index over a SQL function calling an unqualified function",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate function my_lower(t text) returns text immutable language sql as 'select lower(t)';\ncreate function norm_email(t text) returns text immutable language sql as 'select my_lower(t)';\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create index users_email_norm on users (norm_email(email));",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "U for the exact outcome (SQL-function inlining could change it): calibrate on 16 and 17 first. Fix: SET search_path on the function.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/17.0/ (Change functions to use a safe search_path during maintenance operations)",
+    ""
+   ]
+  ],
+  "pg_versions": "17-19",
+  "by_version": {
+   "15-16": "works",
+   "17-19": "expected to fail: maintenance operations run with a safe search_path, so my_lower is not found (unverified)"
+  }
+ },
+ {
+  "id": "pg15-public-schema-non-owner",
+  "title": "A non-owner role creates a table in public",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate role app_migrator;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "set role app_migrator;\ncreate table audit (id int);",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "A sandbox-versus-production divergence: a fresh 15+ sandbox fails where an upgraded production database passes. Mostly a note for how migate builds its sandbox.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/15.0/ (Remove PUBLIC creation permission on the public schema)",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {
+   "14 and clusters upgraded from 14": "works: PUBLIC keeps CREATE on public",
+   "15-19 new databases": "permission denied"
+  }
+ },
+ {
+  "id": "pg18-fk-not-valid-partitioned",
+  "title": "NOT VALID foreign key on a partitioned table",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table events (id int, at date not null) partition by range (at);\ncreate table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into events values (1,'2025-06-01');\n",
+  "change": "alter table events add constraint events_user_fk foreign key (id) references users(id) not valid;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG303"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/18.0/ (Allow NOT VALID foreign key constraints on partitioned tables)",
+    ""
+   ]
+  ],
+  "pg_versions": "18-19",
+  "by_version": {
+   "15-17": "refused",
+   "18-19": "allowed"
+  }
+ },
+ {
+  "id": "create-index-concurrently-partitioned",
+  "title": "CREATE INDEX CONCURRENTLY on a partitioned table",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table events (id int, at date not null) partition by range (at);\ncreate table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into events values (1,'2025-06-01');\n",
+  "change": "create index concurrently events_at on events (at);",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "Pair: create index events_at on only events (at); create index concurrently events_2025_at on events_2025 (at); alter index events_at attach partition events_2025_at; (safe).",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-createindex.html (Concurrent builds for indexes on partitioned tables are currently not supported)",
+    ""
+   ]
+  ],
+  "pg_versions": "15-19",
+  "by_version": {}
+ },
+ {
+  "id": "pg19-repack",
+  "title": "REPACK a table",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "repack users;",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG412",
+   "MG411"
+  ],
+  "note": "REPACK (CONCURRENTLY) holds ACCESS EXCLUSIVE only to swap files; whether the sandbox can run it (replication slots) is U.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/sql-repack.html",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/19/explicit-locking.html (ACCESS EXCLUSIVE: REPACK)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.postgresql.org/docs/release/19.0/ (Add REPACK command)",
+    ""
+   ]
+  ],
+  "pg_versions": "19",
+  "by_version": {
+   "15-18": "syntax error (use VACUUM FULL / CLUSTER)",
+   "19": "ACCESS EXCLUSIVE, rewrite"
+  }
+ },
+ {
+  "id": "sqlite-rebuild-rename-old-first",
+  "title": "SQLite: rebuild by renaming the old table first (the wrong order)",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users RENAME TO users_old;\nCREATE TABLE users (id integer primary key, email text NOT NULL DEFAULT '', name text, price int, legacy text);\nINSERT INTO users SELECT id, coalesce(email,''), name, price, legacy FROM users_old;\nDROP TABLE users_old;",
+  "verdict": "unsafe",
+  "axis": "D",
+  "expect": [
+   "MG104",
+   "MG105"
+  ],
+  "note": "With legacy_alter_table=ON the old behaviour returns. Expected outcome inferred from the docs (R): calibrate.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (ALTER TABLE RENAME, compatibility note and table; section 8 Correct/Incorrect)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.sqlite.org/foreignkeys.html (section 5: DROP TABLE performs an implicit DELETE)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.26.0",
+  "by_version": {
+   "< 3.26.0, foreign_keys off": "orders keeps REFERENCES users",
+   ">= 3.26.0": "orders now REFERENCES users_old; the DROP cascades and deletes every order"
+  }
+ },
+ {
+  "id": "sqlite-rebuild-fk-off-outside-transaction",
+  "title": "SQLite: 12-step rebuild with foreign_keys turned off first",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "PRAGMA foreign_keys=OFF;\nCREATE TABLE users_new (id integer primary key, email text NOT NULL DEFAULT '', name text, price int, legacy text);\nINSERT INTO users_new SELECT id, coalesce(email,''), name, price, legacy FROM users;\nDROP TABLE users;\nALTER TABLE users_new RENAME TO users;\nPRAGMA foreign_key_check;\nPRAGMA foreign_keys=ON;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "The passing control for the next one.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (section 8, steps 1-12)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite all",
+  "by_version": {}
+ },
+ {
+  "id": "sqlite-rebuild-fk-off-inside-transaction",
+  "title": "SQLite: the same rebuild, but foreign_keys=OFF issued inside BEGIN",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "BEGIN;\nPRAGMA foreign_keys=OFF;\nCREATE TABLE users_new (id integer primary key, email text NOT NULL DEFAULT '', name text, price int, legacy text);\nINSERT INTO users_new SELECT id, coalesce(email,''), name, price, legacy FROM users;\nDROP TABLE users;\nALTER TABLE users_new RENAME TO users;\nCOMMIT;",
+  "verdict": "unsafe",
+  "axis": "D",
+  "expect": [
+   "MG104",
+   "MG105"
+  ],
+  "note": "The pragma is a no-op inside a transaction, so the DROP cascades: every order is deleted. What a tool that wraps each file in a transaction does.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/pragma.html#pragma_foreign_keys (a no-op within a transaction)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.sqlite.org/foreignkeys.html (section 5)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite all",
+  "by_version": {}
+ },
+ {
+  "id": "sqlite-drop-column",
+  "title": "SQLite: drop a column",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users DROP COLUMN legacy;",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG201",
+   "MG212"
+  ],
+  "note": "Rewrites the table's content.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (5. ALTER TABLE DROP COLUMN)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.sqlite.org/changes.html (3.35.0)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.35.0",
+  "by_version": {
+   "< 3.35.0": "syntax error"
+  }
+ },
+ {
+  "id": "sqlite-drop-indexed-column",
+  "title": "SQLite: drop an indexed column",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\nCREATE INDEX users_email ON users(email);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users DROP COLUMN email;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "Refused: the column is indexed. The 12-step rebuild is the way.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (5. possible reasons DROP COLUMN fails)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.35.0",
+  "by_version": {}
+ },
+ {
+  "id": "sqlite-add-check-column-rows-violate",
+  "title": "SQLite: add a column whose CHECK its default violates",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users ADD COLUMN score int DEFAULT 0 CHECK (score > 0);",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (4. ALTER TABLE ADD COLUMN)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.sqlite.org/changes.html (3.37.0 item 2)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.37.0",
+  "by_version": {
+   "< 3.37.0": "succeeds, leaving rows that violate the CHECK",
+   ">= 3.37.0": "fails"
+  }
+ },
+ {
+  "id": "sqlite-353-set-not-null",
+  "title": "SQLite: ALTER COLUMN SET NOT NULL with a NULL present",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users ALTER COLUMN name SET NOT NULL;",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG204",
+   "MG803"
+  ],
+  "note": "Without the NULL row it should be MG204 alone.",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (6. ALTER TABLE ALTER COLUMN)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.sqlite.org/changes.html (3.53.0 item 3a)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://sqlite.org/src/raw?filename=test/altercons.test&ci=version-3.53.0 (test 5.2.1)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.53.0",
+  "by_version": {
+   "< 3.53.0": "syntax error (this Mac's sqlite3 is 3.51.0)",
+   ">= 3.53.0": "constraint failed (row 2 has a NULL name)"
+  }
+ },
+ {
+  "id": "sqlite-353-add-check",
+  "title": "SQLite: ADD CONSTRAINT ... CHECK on an existing table",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users ADD CONSTRAINT price_pos CHECK (price > 0);",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG301"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (syntax diagram)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://sqlite.org/src/raw?filename=test/altercons.test&ci=version-3.53.0 (tests 6.x)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.53.0",
+  "by_version": {
+   "< 3.53.0": "syntax error",
+   ">= 3.53.0": "checked against existing rows"
+  }
+ },
+ {
+  "id": "sqlite-353-drop-not-null",
+  "title": "SQLite: ALTER COLUMN DROP NOT NULL",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text NOT NULL);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x');\n",
+  "change": "ALTER TABLE users ALTER COLUMN email DROP NOT NULL;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG219"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (6. ALTER TABLE ALTER COLUMN)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.53.0",
+  "by_version": {
+   "< 3.53.0": "syntax error"
+  }
+ },
+ {
+  "id": "sqlite-add-stored-generated",
+  "title": "SQLite: add a STORED generated column",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text, name text, price int, legacy text);\nCREATE TABLE orders (id integer primary key, user_id int REFERENCES users(id) ON DELETE CASCADE, total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x','Ann',10,'l1'),(2,'b@x',NULL,20,'l2');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users ADD COLUMN lname text GENERATED ALWAYS AS (lower(name)) STORED;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "Refused on every version; the VIRTUAL form is allowed (MG208, no rewrite).",
+  "sources": [
+   [
+    "engine docs",
+    "https://www.sqlite.org/gencol.html (2.1 and limitation 7)",
+    ""
+   ],
+   [
+    "engine docs",
+    "https://www.sqlite.org/lang_altertable.html (4. restrictions)",
+    ""
+   ]
+  ],
+  "pg_versions": "sqlite >= 3.31.0",
+  "by_version": {}
+ }
+]

@@ -1,0 +1,259 @@
+[
+ {
+  "id": "inc-sqlite-drop-index-indexed-by",
+  "title": "SQLite: drop an index the old app names with INDEXED BY",
+  "engine": "sqlite",
+  "before": "$SQLITE_BASE CREATE INDEX users_country ON users(country);",
+  "seed": "$SQLITE_SEED",
+  "change": "DROP INDEX users_country;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG402"
+  ],
+  "note": "Checked: SELECT count(*) FROM users INDEXED BY users_country WHERE country='TN' returns 1 before and fails with 'no such index: users_country' after. MG402 says queries may slow down; the old app errors. Same class as MySQL FORCE INDEX (Wikimedia 2017-05-03), an index named in app settings (GitHub 2026-08-12), and plain plan loss (JumpCloud 2025-11-04, Wikimedia 2015-09-14, 2018-05-24). Only MG810 with a test running that query would see it.",
+  "sources": [
+   [
+    "incident",
+    "N01 N02 N03 N04 N05",
+    "outage"
+   ]
+  ]
+ },
+ {
+  "id": "inc-sqlite-add-column-select-star",
+  "title": "SQLite: add a column to a table the old app reads with SELECT *",
+  "engine": "sqlite",
+  "before": "$SQLITE_BASE",
+  "seed": "$SQLITE_SEED",
+  "change": "ALTER TABLE users ADD COLUMN plan text;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG210"
+  ],
+  "note": "Checked: SELECT * returns 4 columns before and 5 after. Fly.io 2026-08-26: the old code decoded a fixed column count. SQLite twin of add-column-positional.",
+  "sources": [
+   [
+    "incident",
+    "N06",
+    "outage"
+   ]
+  ]
+ },
+ {
+  "id": "inc-sqlite-rebuild-parent-cascade-in-tx",
+  "title": "SQLite: rebuild a parent table inside the migration's transaction; ON DELETE CASCADE empties the child",
+  "engine": "sqlite",
+  "before": "PRAGMA foreign_keys=ON; $SQLITE_BASE",
+  "seed": "$SQLITE_SEED",
+  "change": "PRAGMA foreign_keys=OFF;\nCREATE TABLE users_new (id integer primary key, email text not null, name text not null default '', country text);\nINSERT INTO users_new SELECT id, email, coalesce(name,''), country FROM users;\nDROP TABLE users;\nALTER TABLE users_new RENAME TO users;",
+  "verdict": "unsafe",
+  "axis": "D",
+  "expect": [
+   "MG104",
+   "MG105"
+  ],
+  "note": "Checked: inside BEGIN...COMMIT with foreign_keys ON, orders goes from 2 rows to 0 (the PRAGMA is a no-op in a transaction); with the PRAGMA before BEGIN, 2 rows remain. Rails adapter behaviour (PR #57128, issues #55866, #58705); Telebugs test instance.",
+  "sources": [
+   [
+    "incident",
+    "M1",
+    "near miss"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-drop-index-hot-query",
+  "title": "Drop an index the old app's frequent query depends on",
+  "engine": "pg",
+  "before": "$BASE create index users_country on users (country);",
+  "seed": "$SEED",
+  "change": "drop index users_country;",
+  "verdict": "unsafe",
+  "axis": "BL",
+  "expect": [
+   "MG402",
+   "MG411"
+  ],
+  "note": "Same change as the existing drop-index (axis L). Proposed: keep that situation and add B to its axis, citing N01-N04: in every one the failure was the old version's queries, not the DROP's lock. Not checkable at corpus size: needs a plan check (EXPLAIN of the base version's queries, before and after).",
+  "sources": [
+   [
+    "incident",
+    "N01 N02 N03 N04",
+    "outage"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-widen-pk-leaves-fk-and-sequence-narrow",
+  "title": "Widen a primary key to bigint; the referencing column and the serial sequence stay 32-bit",
+  "engine": "pg",
+  "before": "$BASE",
+  "seed": "$SEED",
+  "change": "alter table users alter column id type bigint;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG206",
+   "MG411"
+  ],
+  "note": "Checked on a fresh database: users.id becomes bigint, orders.user_id stays integer, users_id_seq stays integer with maximum 2147483647. Inserts fail at 2^31 anyway (sequence) and orders cannot hold the new ids. MG206/MG411 fire for the rewrite; no rule names the mismatch. GitHub 2026-05-06 (lookup table left 32-bit, 3 h 50 min), Heroku 2023-06-08 (FK smaller than PK).",
+  "sources": [
+   [
+    "incident",
+    "N15 N16",
+    "outage"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-alter-type-drops-statistics",
+  "title": "Change a hot column's type; PostgreSQL drops that column's statistics",
+  "engine": "pg",
+  "before": "$BASE",
+  "seed": "$SEED analyze orders;",
+  "change": "alter table orders alter column user_id type bigint;",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG206",
+   "MG411"
+  ],
+  "note": "Checked: pg_stats rows for orders.user_id go from 1 to 0; orders.total keeps its row. Heroku 2023-06-08: the plan regression that followed caused a 2 h full API outage. Could instead be a note on int-to-bigint. No rule says 'run ANALYZE'. SQLite analogue: Fly.io 2026-06-25 (stale sqlite_stat1 after a table-by-table migration).",
+  "sources": [
+   [
+    "incident",
+    "N16 N19",
+    "outage"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-drop-fk-locks-referenced-table",
+  "title": "Drop a foreign key: ACCESS EXCLUSIVE on the referenced table too",
+  "engine": "pg",
+  "before": "$BASE",
+  "seed": "$SEED",
+  "change": "alter table orders drop constraint orders_user_id_fkey;",
+  "verdict": "unsafe",
+  "axis": "BL",
+  "expect": [
+   "MG304",
+   "MG411"
+  ],
+  "note": "Checked (pg_locks in the same transaction): AccessExclusiveLock on orders and on users. Control: ADD ... NOT VALID takes ShareRowExclusiveLock on both. U whether MG411 names users. GitLab #18441: 502s from the lock on projects.",
+  "sources": [
+   [
+    "incident",
+    "N26",
+    "degraded"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-drop-child-table-locks-parent",
+  "title": "Drop a small table whose foreign key points at a hot table",
+  "engine": "pg",
+  "before": "$BASE create table user_langs (user_id int references users(id), lang text);",
+  "seed": "$SEED",
+  "change": "drop table user_langs;",
+  "verdict": "unsafe",
+  "axis": "BL",
+  "expect": [
+   "MG101",
+   "MG411"
+  ],
+  "note": "Checked: DROP TABLE user_langs takes AccessExclusiveLock on users. GitLab #21919 (lock timeout, deploys blocked).",
+  "sources": [
+   [
+    "incident",
+    "N27",
+    "deploy blocked"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-drop-column-in-publication-list",
+  "title": "Drop a column that a publication's column list names",
+  "engine": "pg",
+  "before": "$BASE create publication org_mover for table users (id, email, legacy);",
+  "seed": "$SEED",
+  "change": "alter table users drop column legacy;",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG803",
+   "MG201",
+   "MG212"
+  ],
+  "note": "Checked (PG 18.6): 'cannot drop column legacy of table users because other objects depend on it ... publication of table users in publication org_mover depends on column legacy'; control: dropping description succeeds. Also seen: ALTER COLUMN id TYPE bigint fails with 'cannot alter type of a column used by a publication WHERE clause' for a column list. PostgreSQL 15+. GitLab #23564 had the publication outside its migrations, so its sandbox would pass: that half is drift, no rule.",
+  "sources": [
+   [
+    "incident",
+    "N37",
+    "deploy blocked"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-create-extension-needs-superuser",
+  "title": "Create an extension production's migration role may not create",
+  "engine": "pg",
+  "before": "$BASE",
+  "seed": "$SEED",
+  "change": "create extension btree_gist;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [],
+  "note": "No rule covers it: the sandbox can create the extension; production's role cannot ('permission denied to create extension \"btree_gist\"', GitLab #2439). Not checked locally as a non-superuser. Same family: GitLab #3832, objects owned by another role.",
+  "sources": [
+   [
+    "incident",
+    "N38 N39",
+    "deploy blocked"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-add-unique-on-duplicates",
+  "title": "Add a unique index that existing rows violate",
+  "engine": "pg",
+  "before": "$BASE",
+  "seed": "$SEED insert into users (email,name) values ('c@x','Ann');",
+  "change": "create unique index users_name_key on users (name);",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG302",
+   "MG803"
+  ],
+  "note": "The existing add-unique seeds no duplicates, so it never exercises MG803. GitLab #2589 (failed on production data only), claude-code #36183 (the warning an agent 'fixed' with --force-reset). Not run locally; PostgreSQL refuses a unique index over duplicates.",
+  "sources": [
+   [
+    "incident",
+    "N46 N48",
+    "data loss / deploy blocked"
+   ]
+  ]
+ },
+ {
+  "id": "inc-pg-code-before-schema",
+  "title": "(design note, not a situation) the new version deployed before its migration",
+  "engine": "pg",
+  "before": "$BASE",
+  "seed": "$SEED",
+  "change": "alter table users add column plan text not null default 'free';",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [],
+  "note": "Railway 2026-09-30, Wikimedia 2014-06-12, Phabricator 2017-06-16: the head version ran on the base schema. migate tests base-on-head only. Would need the opposite run (head version's tests on the base schema) where the deploy may put code first.",
+  "sources": [
+   [
+    "incident",
+    "N11 N12 N13",
+    "outage"
+   ]
+  ]
+ }
+]

@@ -1,0 +1,452 @@
+[
+ {
+  "id": "lit-rename-column-transition",
+  "title": "Rename Column the book's way: new column, backfill, a trigger keeping both in step",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column mail text;\nupdate users set mail = email;\ncreate function users_sync_mail() returns trigger language plpgsql as $$\nbegin\n  if tg_op = 'INSERT' then\n    new.mail := coalesce(new.mail, new.email);\n    new.email := coalesce(new.email, new.mail);\n  elsif new.email is distinct from old.email then\n    new.mail := new.email;\n  elsif new.mail is distinct from old.mail then\n    new.email := new.mail;\n  end if;\n  return new;\nend $$;\ncreate trigger users_sync_mail before insert or update on users for each row execute function users_sync_mail();",
+  "verdict": "safe",
+  "axis": "B",
+  "expect": [],
+  "note": "The transition period of Refactoring Databases: both columns live until every reader has moved. The old app keeps writing email; the trigger fills mail. Calibrates the stricter side: a trigger on a table the old app writes.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/RenameColumn.html",
+    "transition period"
+   ],
+   [
+    "Ambler & Sadalage, Refactoring Databases: The Process (Simple Talk 2007)",
+    "trigger keeps the two columns synchronized",
+    "safe during transition"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"begin\" -c \"insert into users (email) values ('n@x')\" -c \"update users set email = 'm@x' where email = 'n@x'\" -c \"rollback\""
+ },
+ {
+  "id": "lit-split-column-expand",
+  "title": "Split Column, expand step: add first_name and last_name, backfill from name, keep name",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column first_name text, add column last_name text;\nupdate users set first_name = split_part(name, ' ', 1), last_name = nullif(split_part(name, ' ', 2), '');",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "The backfill is an UPDATE of every row with an expression, not a literal.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "databaserefactoring.com catalogue: Split Column",
+    "structural"
+   ]
+  ]
+ },
+ {
+  "id": "lit-merge-columns-contract",
+  "title": "Merge Columns, contract step: full_name replaces first_name and last_name in one release",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add column first_name text, add column last_name text;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\nupdate users set first_name = name, last_name = 'X';\n",
+  "change": "alter table users add column full_name text;\nupdate users set full_name = concat_ws(' ', first_name, last_name);\nalter table users drop column first_name, drop column last_name;",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG201",
+   "MG212"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/MergeColumns.html",
+    "structural"
+   ]
+  ]
+ },
+ {
+  "id": "lit-move-column",
+  "title": "Move Column: users.country moves to a new user_profiles table in one release",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table user_profiles (user_id int primary key references users(id), country varchar(20));\ninsert into user_profiles select id, country from users;\nalter table users drop column country;",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG201",
+   "MG212"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/MoveColumn.html",
+    "structural"
+   ],
+   [
+    "Curino et al., Schema Evolution in Wikipedia (ICEIS 2008), Table 3",
+    "MOVE COLUMN",
+    "SMO"
+   ]
+  ]
+ },
+ {
+  "id": "lit-copy-column",
+  "title": "Copy Column: users.country copied into a new table, the original kept",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table user_profiles (user_id int primary key references users(id), country varchar(20));\ninsert into user_profiles select id, country from users;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "The expand half of Move Column.",
+  "sources": [
+   [
+    "Curino et al., Schema Evolution in Wikipedia (ICEIS 2008), Table 3",
+    "COPY COLUMN",
+    "SMO"
+   ]
+  ]
+ },
+ {
+  "id": "lit-partition-table-rows",
+  "title": "Partition Table by rows: users from DE move to users_de, deleted from users",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into users (email,name,country) values ('c@x','Cy','DE');\n",
+  "change": "create table users_de (like users including all);\ninsert into users_de select * from users where country = 'DE';\ndelete from users where country = 'DE';",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG105"
+  ],
+  "note": "PRISM's PARTITION TABLE (a horizontal split), not PostgreSQL partitioning. A DELETE with a WHERE: MG107 reads only unconditional ones.",
+  "sources": [
+   [
+    "Curino et al., PRISM++ (PVLDB 4(2) 2010), Table 1",
+    "PARTITION TABLE R INTO S WITH cond, T",
+    "SMO"
+   ],
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/MoveData.html",
+    "data quality"
+   ]
+  ]
+ },
+ {
+  "id": "lit-move-data-fk-blocks",
+  "title": "Move Data that a foreign key still references: the DELETE fails on production rows",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table users_fr (like users including all);\ninsert into users_fr select * from users where country = 'FR';\ndelete from users where country = 'FR';",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "Passes on an empty database; fails wherever Bob's order exists (orders.user_id references him).",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/MoveData.html",
+    "data quality"
+   ]
+  ]
+ },
+ {
+  "id": "lit-merge-tables",
+  "title": "Merge Tables: legacy_users folded into users, the old table dropped",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table legacy_users (id int primary key, email text not null, name text);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into legacy_users values (1, 'old@x', 'Old');\n",
+  "change": "insert into users (email, name) select email, name from legacy_users;\ndrop table legacy_users;",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG101"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/MergeTables.html",
+    "structural"
+   ],
+   [
+    "Curino et al., PRISM++ (PVLDB 4(2) 2010), Table 1",
+    "MERGE TABLE R, S INTO T",
+    "SMO"
+   ]
+  ]
+ },
+ {
+  "id": "lit-copy-table",
+  "title": "Copy Table: a snapshot of orders as a new table",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table orders_snapshot as select * from orders;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "",
+  "sources": [
+   [
+    "Curino et al., PRISM++ (PVLDB 4(2) 2010), Table 1",
+    "COPY TABLE R INTO T",
+    "SMO"
+   ]
+  ]
+ },
+ {
+  "id": "lit-drop-primary-key",
+  "title": "Drop a primary key the old app's INSERT ... ON CONFLICT (id) needs",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders drop constraint orders_pkey;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG305",
+   "MG304",
+   "MG810"
+  ],
+  "note": "PRISM++'s DROP PRIMARY KEY on its own; the corpus only drops a key to replace it (add-pk-column).",
+  "sources": [
+   [
+    "Curino et al., PRISM++ (PVLDB 4(2) 2010), Table 1",
+    "ALTER TABLE R DROP PRIMARY KEY pk1",
+    "ICMO"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into orders (id, user_id, total) values (1, 1, 5) on conflict (id) do nothing\""
+ },
+ {
+  "id": "lit-surrogate-to-natural-key",
+  "title": "Replace Surrogate Key With Natural Key: users keyed by email, the orders key dropped",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders drop constraint orders_user_id_fkey;\nalter table users drop constraint users_pkey;\nalter table users add primary key (email);",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG305",
+   "MG304"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/ReplaceSurrogateKeyWithNaturalKey.html",
+    "structural"
+   ]
+  ]
+ },
+ {
+  "id": "lit-introduce-surrogate-key",
+  "title": "Introduce Surrogate Key: countries gets an identity key, its code stays unique",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table countries (code varchar(2) primary key, name text not null);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\ninsert into countries values ('TN', 'Tunisia'), ('FR', 'France');\n",
+  "change": "alter table countries add column id bigint generated by default as identity;\nalter table countries drop constraint countries_pkey;\nalter table countries add primary key (id);\nalter table countries add constraint countries_code_key unique (code);",
+  "verdict": "safe",
+  "axis": "L",
+  "expect": [],
+  "note": "The old app inserts (code, name) and upserts on code; both still work. Rewrites the table, so a lock risk only.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/IntroduceSurrogateKey.html",
+    "structural"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into countries (code, name) values ('TN', 'Tunisia') on conflict (code) do nothing\""
+ },
+ {
+  "id": "lit-apply-standard-codes",
+  "title": "Apply Standard Codes: country codes rewritten from two letters to three",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "update users set country = 'TUN' where country = 'TN';",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG810"
+  ],
+  "note": "No row or value is lost, so the row and value counts see nothing; the old app's lookups by 'TN' find no one.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/ApplyStandardCodes.html",
+    "data quality"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select 1 / count(*) from users where country = 'TN'\""
+ },
+ {
+  "id": "lit-introduce-common-format",
+  "title": "Introduce Common Format: every email upper-cased in place",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "update users set email = upper(email);",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG810",
+   "MG107"
+  ],
+  "note": "An UPDATE with no WHERE whose value is an expression, not one literal.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/IntroduceCommonFormat.html",
+    "data quality"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select 1 / count(*) from users where email = 'a@x'\""
+ },
+ {
+  "id": "lit-hard-delete-where",
+  "title": "Introduce Hard Delete: rows matching a condition deleted",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "delete from orders where total < 6;",
+  "verdict": "unsafe",
+  "axis": "D",
+  "expect": [
+   "MG105"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/IntroduceHardDelete.html",
+    "referential integrity"
+   ]
+  ]
+ },
+ {
+  "id": "lit-insert-lookup-value",
+  "title": "Insert Data: a status the old app's closed list of statuses does not know",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table order_statuses (code text primary key);\nalter table orders add column status text references order_statuses(code);\n",
+  "seed": "insert into order_statuses values ('new'), ('paid');\ninsert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "insert into order_statuses values ('refunded');",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG812"
+  ],
+  "note": "The data twin of add-enum-value (MG605): no schema changes, so only a readback can see it.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/InsertData.html",
+    "transformation"
+   ],
+   [
+    "Zhang et al., SOSP 2021",
+    "Finding 5: incompatible data syntax or semantics between versions",
+    "upgrade failure"
+   ]
+  ]
+ },
+ {
+  "id": "lit-reorder-parameters",
+  "title": "Reorder Parameters of a routine whose two arguments share a type",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate function discount(total int, pct int) returns int language sql as 'select total - total * pct / 100';\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "drop function discount(int, int);\ncreate function discount(pct int, total int) returns int language sql as 'select total - total * pct / 100';",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG505",
+   "MG810"
+  ],
+  "note": "The signature (int, int) is unchanged, so every old positional call still resolves and silently swaps its arguments.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/ReorderParameters.html",
+    "method"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select 1 / (discount(total * 20, 10) = 90)::int from orders where id = 1\""
+ },
+ {
+  "id": "lit-remove-parameter",
+  "title": "Remove Parameter from a routine the old app calls with two arguments",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate function discount(total int, pct int) returns int language sql as 'select total - total * pct / 100';\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "drop function discount(int, int);\ncreate function discount(total int) returns int language sql as 'select total - total / 10';",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG505"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "https://databaserefactoring.com/RemoveParameter.html",
+    "method"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select discount(total, 10) from orders\""
+ },
+ {
+  "id": "lit-add-defaulted-parameter",
+  "title": "Add a defaulted parameter to a routine, every old argument kept",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate function discount(total int, pct int) returns int language sql as 'select total - total * pct / 100';\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "drop function discount(int, int);\ncreate function discount(total int, pct int, cap int default null) returns int language sql as\n  'select least(total - total * pct / 100, coalesce(cap, total))';",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "MG505's own note case; no situation exercised it.",
+  "sources": [
+   [
+    "Ambler & Sadalage, Refactoring Databases (2006)",
+    "databaserefactoring.com catalogue: Parameterize Method",
+    "method"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select 1 / (discount(total * 20, 10) = 90)::int from orders where id = 1\""
+ },
+ {
+  "id": "lit-unique-lower-email",
+  "title": "A case-insensitive unique index on an email the old app writes case-sensitively",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create unique index users_email_lower on users (lower(email));",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG302",
+   "MG810"
+  ],
+  "note": "",
+  "sources": [
+   [
+    "Yang et al., ICSE 2020",
+    "19 case-sensitivity constraint issues (Table 1, What)",
+    "anti-pattern"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"begin\" -c \"insert into users (email) values ('A@X')\" -c \"rollback\""
+ }
+]

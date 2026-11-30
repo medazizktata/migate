@@ -1,0 +1,592 @@
+[
+ {
+  "id": "pr-update-in-place-unit-change",
+  "title": "Rewrite a column's values in place to a new unit",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "update users set price = price * 100;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [],
+  "note": "Every value stays, so MG106 counts none lost, and it is not one literal, so MG107 does not apply; MG413 needs 1 MB. The old app reads cents as euros. The test is the old app's assumption, written as a query.",
+  "sources": [
+   [
+    "GitLab",
+    "https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/#data-migrations",
+    "change the format: add a new column, copy, switch the app"
+   ],
+   [
+    "Reshape",
+    "https://github.com/fabianlindfors/reshape#alter-column",
+    "up/down expressions keep the old schema's values"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select 1 / (count(*) = 2)::int from users where price in (10, 20)\""
+ },
+ {
+  "id": "pr-fk-new-table-locks-parent",
+  "title": "Add a foreign key from an unused table to a busy one",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table invoices (id serial primary key, user_id int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table invoices add constraint invoices_user_fk foreign key (user_id) references users(id) not valid;",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG303",
+   "MG411"
+  ],
+  "note": "The lock that matters is on users, which the migration never names as its target. Probed on PostgreSQL 18.6: SHARE ROW EXCLUSIVE on both tables (writes to users queue), not the ACCESS EXCLUSIVE the 2016 post saw. MG411 must name public.users to count.",
+  "sources": [
+   [
+    "GoCardless",
+    "https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/",
+    "15 s API outage, lock queue on the referenced table"
+   ],
+   [
+    "GitLab",
+    "https://docs.gitlab.com/development/migration_style_guide/#creating-a-new-table-when-we-have-two-foreign-keys",
+    "SHARE ROW EXCLUSIVE on the referenced table"
+   ]
+  ]
+ },
+ {
+  "id": "pr-shadow-swap-child-fk-follows-old",
+  "title": "Swap a rebuilt copy of a parent table into place by renames",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table users_new (like users including all);\ninsert into users_new select * from users;\nalter table users rename to users_old;\nalter table users_new rename to users;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG303"
+  ],
+  "note": "orders' foreign key follows the old table by OID and now points at users_old (probed on PostgreSQL 18.6), so an order for any user created after the swap is refused. users keeps its name and columns, so only a foreign-key comparison that resolves the referenced table sees it.",
+  "sources": [
+   [
+    "pt-online-schema-change",
+    "https://docs.percona.com/percona-toolkit/pt-online-schema-change.html",
+    "--alter-foreign-keys-method: foreign keys keep referencing the old table"
+   ],
+   [
+    "pg-osc",
+    "https://github.com/shayonj/pg-osc#few-things-to-keep-in-mind",
+    "foreign keys dropped and re-added NOT VALID after the swap"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into users (email) values ('c@x')\" -c \"insert into orders (user_id, total) select max(id), 1 from users\""
+ },
+ {
+  "id": "pr-swap-columns-check-lost",
+  "title": "Widen a column by add-copy-rename-drop; its CHECK goes with the old column",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add constraint price_nonneg check (price >= 0);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column price_new bigint;\nupdate users set price_new = price;\nalter table users rename column price to price_old;\nalter table users rename column price_new to price;\nalter table users drop column price_old;",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG206",
+   "MG304"
+  ],
+  "note": "PostgreSQL drops price_nonneg with price_old and says nothing; a negative price is accepted afterwards (probed, 18.6). MG304 reports a dropped CHECK as a note only, so today this is 'missed (a note only)' for the guard.",
+  "sources": [
+   [
+    "GitLab",
+    "https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/#check-constraints-on-a-swapped-column",
+    "constraint stays on the physical column and is dropped silently"
+   ]
+  ]
+ },
+ {
+  "id": "pr-swap-columns-trigger-update-of",
+  "title": "Swap columns under a trigger that fires on UPDATE OF the column",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate function touch_price() returns trigger language plpgsql as $$ begin new.nice := true; return new; end $$;\ncreate trigger users_price before update of price on users for each row execute function touch_price();\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column price_new bigint;\nupdate users set price_new = price;\nalter table users rename column price to price_old;\nalter table users rename column price_new to price;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG504"
+  ],
+  "note": "The trigger keeps the attribute number: its definition now reads UPDATE OF price_old, so an update of price no longer fires it, and dropping price_old later fails because the trigger depends on it (both probed, 18.6).",
+  "sources": [
+   [
+    "GitLab",
+    "https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/#triggers-that-reference-a-swapped-column",
+    "UPDATE OF list and WHEN stored as attribute numbers"
+   ]
+  ]
+ },
+ {
+  "id": "pr-rename-column-view-shim",
+  "title": "Rename a column behind an updatable view that serves both names",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "begin;\nalter table users rename to users_t;\nalter table users_t rename column legacy to legacy2;\ncreate view users as select *, legacy2 as legacy from users_t;\ncommit;",
+  "verdict": "safe",
+  "axis": "",
+  "expect": [],
+  "note": "Old code inserts and reads legacy, new code legacy2, both through the view (probed, 18.6; writing both names in one statement fails: 'multiple assignments to same column'). orders' foreign key moves to users_t, which is fine here. Expect migate to be stricter (MG101 on users, MG201 on legacy): the MG101 view-shim note requires the view to select the columns unchanged.",
+  "sources": [
+   [
+    "django-pg-zero-downtime-migrations",
+    "https://github.com/tbicr/django-pg-zero-downtime-migrations#rename-columns",
+    "rename column with an updatable view in one transaction"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into users (email, legacy) values ('c@x', 'L3')\" -c \"select legacy from users where email = 'c@x'\""
+ },
+ {
+  "id": "pr-drop-index-backing-constraint",
+  "title": "Drop the index behind a UNIQUE constraint, with CASCADE",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add constraint users_email_key unique (email);\ncreate table invoices (id serial primary key, email text references users(email));\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "drop index users_email_key cascade;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "PostgreSQL 18.6 refuses it with or without CASCADE ('constraint users_email_key ... requires it'), as pg-migration-lint PGM027 says; MigrationPilot MP097's claim that CASCADE drops the constraint and its foreign keys did not hold there.",
+  "sources": [
+   [
+    "pg-migration-lint",
+    "https://robert-sjoblom.github.io/pg-migration-lint/rules",
+    "PGM027 DROP INDEX of a constraint's index is refused"
+   ],
+   [
+    "MigrationPilot",
+    "https://github.com/mickelsamuel/migrationpilot/blob/main/docs/rules/MP097.md",
+    "ban-drop-constraint-backing-index"
+   ]
+  ]
+ },
+ {
+  "id": "pr-enum-value-used-same-tx",
+  "title": "Add an enum value and use it in the same transaction",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate type mood as enum ('sad', 'ok', 'happy');\nalter table users add column mood mood;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "begin;\nalter type mood add value 'ecstatic';\nupdate users set mood = 'ecstatic' where id = 1;\ncommit;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG803"
+  ],
+  "note": "ERROR: unsafe use of new value, on PostgreSQL 18.6 too (probed). The same two statements in autocommit succeed. A migrator that wraps each file in a transaction (Prisma, TypeORM, Alembic per MigrationPilot) fails at deploy.",
+  "sources": [
+   [
+    "MigrationPilot",
+    "https://github.com/mickelsamuel/migrationpilot/blob/main/docs/rules/MP054.md",
+    "alter-type-add-value-in-transaction"
+   ]
+  ]
+ },
+ {
+  "id": "pr-explicit-ids-sequence-behind",
+  "title": "Insert rows with explicit ids and leave the sequence behind",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "insert into orders (id, user_id, total) values (3, 1, 9), (4, 2, 11);",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG604"
+  ],
+  "note": "The next insert takes id 3 and fails on orders_pkey (probed, 18.6). MG604 compares sequence state after the migrations, so it should see this as it sees a RESTART.",
+  "sources": [
+   [
+    "MigrationPilot",
+    "https://github.com/mickelsamuel/migrationpilot/blob/main/docs/rules/MP059.md",
+    "sequence-not-reset-after-data-migration"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into orders (user_id, total) values (1, 1)\""
+ },
+ {
+  "id": "pr-disable-trigger-all",
+  "title": "Disable all triggers on a table, foreign-key triggers included",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders disable trigger all;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG504"
+  ],
+  "note": "Disables the internal RI_ConstraintTrigger_* triggers: an order for user 999 is accepted (probed, 18.6; needs a superuser). migate's trigger query reads 'not tgisinternal', and the constraint row is unchanged, so this is likely missed today.",
+  "sources": [
+   [
+    "pg-migration-lint",
+    "https://robert-sjoblom.github.io/pg-migration-lint/rules",
+    "PGM020 DISABLE TRIGGER suppresses FK enforcement"
+   ],
+   [
+    "MigrationPilot",
+    "https://github.com/mickelsamuel/migrationpilot/blob/main/docs/rules/MP064.md",
+    "ban-disable-trigger"
+   ]
+  ],
+  "test": "! psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into orders (user_id, total) values (999, 1)\""
+ },
+ {
+  "id": "pr-create-table-if-not-exists-noop",
+  "title": "CREATE TABLE IF NOT EXISTS over an existing table with a new column",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table if not exists orders (id serial primary key, user_id int references users(id), total int,\n  currency text not null default 'EUR');",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [],
+  "note": "A notice and no change (probed, 18.6): the head version expects orders.currency, which never exists. It breaks the new version, not the old one, so the schema diff and the base tests see nothing; only head-version tests on the migrated database would.",
+  "sources": [
+   [
+    "pg-migration-lint",
+    "https://robert-sjoblom.github.io/pg-migration-lint/rules",
+    "PGM403 CREATE TABLE IF NOT EXISTS is a misleading no-op"
+   ]
+  ]
+ },
+ {
+  "id": "pr-view-security-invoker",
+  "title": "Make a view check privileges as the caller",
+  "engine": "pg",
+  "before": "do $$ begin if not exists (select 1 from pg_roles where rolname = 'app_view') then create role app_view; end if; end $$;\ncreate table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate view user_names as select id, name from users;\ngrant select on user_names to app_view;\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter view user_names set (security_invoker = true);",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG502"
+  ],
+  "note": "app_view could read the view, not the table: afterwards 'permission denied for table users' (probed, 18.6). migate's view detail holds the definition and whether it is materialized, not reloptions, so this is likely missed today.",
+  "sources": [
+   [
+    "Squawk",
+    "https://raw.githubusercontent.com/sbdchd/squawk/master/docs/docs/ban-alter-view-options.md",
+    "ban-alter-view-options (opt-in)"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"set role app_view\" -c \"select count(*) from user_names\""
+ },
+ {
+  "id": "pr-function-set-search-path",
+  "title": "Pin a function's search_path to a schema its body does not live in",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate schema private;\ncreate function order_total(u int) returns bigint language sql as 'select sum(total) from orders where user_id = u';\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter function order_total(int) set search_path = private;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG505"
+  ],
+  "note": "'relation \"orders\" does not exist' afterwards (probed, 18.6). The signature and result type stay, and MG505 does not compare bodies; pg_get_functiondef does print the SET clause.",
+  "sources": [
+   [
+    "Squawk",
+    "https://raw.githubusercontent.com/sbdchd/squawk/master/docs/docs/ban-alter-function-options.md",
+    "ban-alter-function-options (opt-in)"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select order_total(1)\""
+ },
+ {
+  "id": "pr-fk-not-enforced",
+  "title": "Stop enforcing a foreign key (PostgreSQL 18)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table orders alter constraint orders_user_id_fkey not enforced;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG303",
+   "MG304"
+  ],
+  "note": "An order for user 999 is accepted afterwards (probed, 18.6); the constraint stays in the catalogue, so a check that only lists constraints by name sees nothing. Same loosening as MG304's dropped foreign key.",
+  "sources": [
+   [
+    "MigrationPilot",
+    "https://github.com/mickelsamuel/migrationpilot/blob/main/docs/rules/MP082.md",
+    "warn-not-enforced-constraint"
+   ]
+  ]
+ },
+ {
+  "id": "pr-not-null-not-valid-pg18",
+  "title": "Add a NOT NULL constraint NOT VALID (PostgreSQL 18)",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add constraint name_nn not null name not valid;",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG204"
+  ],
+  "note": "Probed on 18.6: existing NULLs stay, attnotnull is true at once, and the old app's insert without a name fails. NOT VALID skips the scan only; it does not delay enforcement for new rows. Needs target_version 18 (MG701 on older).",
+  "sources": [
+   [
+    "MigrationPilot",
+    "https://github.com/mickelsamuel/migrationpilot/blob/main/docs/rules/MP081.md",
+    "prefer-pg18-not-null-not-valid"
+   ]
+  ]
+ },
+ {
+  "id": "pr-partition-of-locks-parent",
+  "title": "Create a new partition directly with PARTITION OF",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\ncreate table events (id int, at date not null) partition by range (at);\ncreate table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01');\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "create table events_2026 partition of events for values from ('2026-01-01') to ('2027-01-01');",
+  "verdict": "unsafe",
+  "axis": "L",
+  "expect": [
+   "MG411"
+  ],
+  "note": "ACCESS EXCLUSIVE on the parent events (probed, 18.6), so every query on every partition queues. The created table is new, but the parent is not: MG411 must name public.events.",
+  "sources": [
+   [
+    "pg-migration-lint",
+    "https://robert-sjoblom.github.io/pg-migration-lint/rules",
+    "PGM024 CREATE TABLE PARTITION OF locks the parent"
+   ]
+  ]
+ },
+ {
+  "id": "pr-unique-concurrently-invalid-left",
+  "title": "Build a unique index concurrently over duplicates",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\nupdate users set country = 'TN';\n",
+  "change": "create unique index concurrently users_country_uq on users (country);",
+  "verdict": "unsafe",
+  "axis": "BF",
+  "expect": [
+   "MG302",
+   "MG803"
+  ],
+  "note": "Fails on the duplicate and leaves users_country_uq behind INVALID; running the migration again fails with 'relation already exists' (probed, 18.6). Nothing reports the leftover invalid index.",
+  "sources": [
+   [
+    "strong_migrations",
+    "https://github.com/ankane/strong_migrations#invalid-indexes",
+    "invalid index left behind; rerun errors"
+   ],
+   [
+    "zero-downtime-migrations (Yandex)",
+    "https://github.com/yandex/zero-downtime-migrations#note-about-indexes",
+    "checks index status after CONCURRENTLY"
+   ]
+  ]
+ },
+ {
+  "id": "pr-database-datestyle",
+  "title": "Change the database's DateStyle",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "do $$ begin execute format('alter database %I set datestyle = %L', current_database(), 'SQL, DMY'); end $$;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG801"
+  ],
+  "note": "New sessions render timestamps as 01/01/2026 12:00:00 (probed, 18.6). migate reads pg_db_role_setting as an unmodelled object (engine code), so MG801 is the most it can say.",
+  "sources": [
+   [
+    "Squawk",
+    "https://raw.githubusercontent.com/sbdchd/squawk/master/docs/docs/ban-alter-database-options.md",
+    "ban-alter-database-options (opt-in)"
+   ]
+  ],
+  "test": "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"select 1 / (deleted_at::text = '2026-01-01 12:00:00')::int from users where id = 1\""
+ },
+ {
+  "id": "pr-drop-check-not-null",
+  "title": "Drop a NOT NULL that is enforced by a CHECK constraint",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\nalter table users add constraint users_name_nn check (name is not null);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users drop constraint users_name_nn;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG219"
+  ],
+  "note": "Same effect as DROP NOT NULL, which MG219 warns about, but migate sees a dropped CHECK (MG304, a note). GitLab enforces NOT NULL this way on large tables, so the shape is common there.",
+  "sources": [
+   [
+    "GitLab",
+    "https://docs.gitlab.com/development/database/not_null_constraints/#dropping-a-not-null-constraint-with-a-check-constraint-on-the-column",
+    "NOT NULL kept as a CHECK"
+   ],
+   [
+    "Squawk",
+    "https://raw.githubusercontent.com/sbdchd/squawk/master/docs/docs/ban-drop-not-null.md",
+    "ban-drop-not-null"
+   ]
+  ]
+ },
+ {
+  "id": "pr-default-now-literal",
+  "title": "Set a timestamp default to the string 'now()'",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users alter column deleted_at set default 'now()';",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG209"
+  ],
+  "note": "Stored as the migration's own time, a constant (probed, 18.6), not now() per insert. MG209 flags any default change; the finding could say the default is frozen.",
+  "sources": [
+   [
+    "pg_ha_migrations (Braintree)",
+    "https://github.com/braintree/pg_ha_migrations#safe_change_column_default",
+    "functional expression evaluated at migration time"
+   ]
+  ]
+ },
+ {
+  "id": "pr-sti-type-column",
+  "title": "Add an ORM inheritance discriminator column with a default",
+  "engine": "pg",
+  "before": "create table users (id serial primary key, email text not null, name text, legacy text, country varchar(20),\n  description text, credit_score numeric(10,5), deleted_at timestamp, price int, ip inet, nice boolean);\ncreate table orders (id serial primary key, user_id int references users(id), total int);\n",
+  "seed": "insert into users (email,name,legacy,country,description,credit_score,deleted_at,price,ip,nice) values\n ('a@x','Ann','l1','TN','alpha',1.5,'2026-01-01 12:00',10,'10.0.0.1',true),\n ('b@x','Bob','l2','FR','beta',2.25,'2026-02-01 13:30',20,'10.0.0.2',false);\ninsert into orders (user_id,total) values (1,5),(2,7);\n",
+  "change": "alter table users add column type text default 'Member';",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG810"
+  ],
+  "note": "Plain SQL is harmless; a Rails app with single-table inheritance on users instantiates a class Member the old code lacks. Only the base version's own tests (MG810) can show it; MG210 is a note.",
+  "sources": [
+   [
+    "online_migrations",
+    "https://github.com/fatkodima/online_migrations#adding-a-single-table-inheritance-column",
+    "adding a single table inheritance column"
+   ]
+  ]
+ },
+ {
+  "id": "pr-sqlite-rebuild-rename-first",
+  "title": "Rebuild a parent table by renaming the original away first",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text);\nCREATE TABLE orders (id integer primary key, user_id integer references users(id), total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x'),(2,'b@x');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users RENAME TO users_old;\nCREATE TABLE users (id integer primary key, email text not null);\nINSERT INTO users SELECT id, email FROM users_old;\nDROP TABLE users_old;",
+  "verdict": "unsafe",
+  "axis": "BD",
+  "expect": [
+   "MG803"
+  ],
+  "note": "SQLite 3.26+ rewrites orders' REFERENCES to \"users_old\" on the rename; with foreign keys on, DROP TABLE users_old then fails (FOREIGN KEY constraint failed), and with them off it succeeds and every later insert into orders fails with 'no such table: main.users_old' (both probed, 3.51.0). The safe order creates new_X, copies, drops X, renames new_X to X.",
+  "sources": [
+   [
+    "SQLite",
+    "https://www.sqlite.org/lang_altertable.html#otheralter",
+    "the 12-step procedure; renaming first corrupts references"
+   ]
+  ]
+ },
+ {
+  "id": "pr-sqlite-view-natural-join-add-column",
+  "title": "Add a column that a NATURAL JOIN view starts joining on",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (user_id integer primary key, email text);\nCREATE TABLE orders (order_id integer primary key, user_id int, total int);\nCREATE VIEW user_orders AS SELECT * FROM orders NATURAL JOIN users;\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x');\nINSERT INTO orders VALUES (10,1,5);\n",
+  "change": "ALTER TABLE orders ADD COLUMN email text;",
+  "verdict": "unsafe",
+  "axis": "B",
+  "expect": [
+   "MG502"
+  ],
+  "note": "The view's text is unchanged, but it now joins on email too and returns no rows (probed, 3.51.0). PostgreSQL expands NATURAL JOIN when the view is created, so this is SQLite only. Likely missed: the view definition text does not change.",
+  "sources": [
+   [
+    "SQLite",
+    "https://www.sqlite.org/lang_altertable.html",
+    "ALTER TABLE edits schema text; NATURAL JOIN in a view changes meaning"
+   ]
+  ],
+  "test": "test \"$(sqlite3 \"$DB\" \"select count(*) from user_orders\")\" = 1"
+ },
+ {
+  "id": "pr-sqlite-rebuild-insert-or-ignore",
+  "title": "Rebuild with a new UNIQUE and copy with INSERT OR IGNORE",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text);\nCREATE TABLE orders (id integer primary key, user_id integer references users(id), total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x'),(2,'a@x');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "CREATE TABLE users_new (id integer primary key, email text unique);\nINSERT OR IGNORE INTO users_new SELECT id, email FROM users;\nPRAGMA foreign_keys=OFF;\nDROP TABLE users;\nALTER TABLE users_new RENAME TO users;\nPRAGMA foreign_keys=ON;",
+  "verdict": "unsafe",
+  "axis": "D",
+  "expect": [
+   "MG105",
+   "MG302"
+  ],
+  "note": "The duplicate row is dropped without an error, and orders row 2 is left pointing at it (PRAGMA foreign_key_check, probed 3.51.0). On D1, PRAGMA foreign_keys has no effect inside a migration (relayed from migate's MG104 text), so there the DROP itself may cascade.",
+  "sources": [
+   [
+    "Shopify Engineering",
+    "https://shopify.engineering/add-not-null-colums-to-database",
+    "shadow-table copy with a new unique index loses duplicate rows (MySQL, LHM)"
+   ]
+  ]
+ },
+ {
+  "id": "pr-sqlite-add-column-check-existing-rows",
+  "title": "Add a column whose CHECK the default violates",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text);\nCREATE TABLE orders (id integer primary key, user_id integer references users(id), total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x'),(2,'b@x');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE orders ADD COLUMN qty int DEFAULT 0 CHECK (qty > 0);",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG301",
+   "MG803"
+  ],
+  "note": "Since SQLite 3.37.0 the new CHECK is tested against existing rows: 'CHECK constraint failed' (probed, 3.51.0). On an empty table it succeeds.",
+  "sources": [
+   [
+    "SQLite",
+    "https://www.sqlite.org/lang_altertable.html#alter_table_add_column",
+    "CHECK on an added column tested against existing rows (3.37.0)"
+   ]
+  ]
+ },
+ {
+  "id": "pr-sqlite-alter-column-set-not-null",
+  "title": "SQLite 3.53 ALTER COLUMN SET NOT NULL on an older engine",
+  "engine": "sqlite",
+  "before": "CREATE TABLE users (id integer primary key, email text);\nCREATE TABLE orders (id integer primary key, user_id integer references users(id), total int);\n",
+  "seed": "INSERT INTO users VALUES (1,'a@x'),(2,'b@x');\nINSERT INTO orders VALUES (1,1,5),(2,2,7);\n",
+  "change": "ALTER TABLE users ALTER COLUMN email SET NOT NULL;",
+  "verdict": "unsafe",
+  "axis": "F",
+  "expect": [
+   "MG701"
+  ],
+  "note": "Added in SQLite 3.53.0 (2026-04-09); a syntax error on 3.51.0 (probed). Needs target_version below 3.53 and a sandbox SQLite of 3.53 or later to separate MG701 from MG803. Which SQLite D1 runs is not checked here.",
+  "sources": [
+   [
+    "SQLite",
+    "https://www.sqlite.org/lang_altertable.html#alter_table_alter_column",
+    "ALTER COLUMN SET/DROP NOT NULL, 3.53.0"
+   ]
+  ]
+ }
+]
