@@ -15,6 +15,11 @@ pub mod category {
     pub const ROW_LEVEL_SECURITY: &str = "row-level security";
     /// A partition of a partitioned table, `partition <namespace.table>`, defined by its parent's name first.
     pub const PARTITION: &str = "partition";
+    /// An index on a materialized view, `index on a materialized view <namespace.view.index>`, defined by its
+    /// `CREATE [UNIQUE] INDEX` statement.
+    pub const VIEW_INDEX: &str = "index on a materialized view";
+    /// An index with `INCLUDE` columns, `index with INCLUDE columns <namespace.table.index>`, defined the same way.
+    pub const INCLUDE_INDEX: &str = "index with INCLUDE columns";
 }
 
 /// One throwaway database for one run. Dropping it removes the database (and stops its server, if it has one).

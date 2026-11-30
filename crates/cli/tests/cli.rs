@@ -2394,6 +2394,25 @@ fn postgres_a_table_the_migrations_rewrote_is_mg412() {
 }
 
 #[test]
+fn postgres_a_new_index_on_a_materialized_view_is_a_note_unless_unique() {
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        create materialized view busy as select id from users;";
+    for (second, level) in [
+        ("create index busy_id on busy (id);", "note"),
+        ("create unique index busy_id on busy (id);", "warning"),
+    ] {
+        let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
+        assert_eq!(code, 0, "{second}: {out}{err}");
+        assert!(
+            out.lines().any(|l| l.starts_with(level)
+                && l.contains("MG801")
+                && l.contains("index on a materialized view public.busy.busy_id")),
+            "{second}: {out}"
+        );
+    }
+}
+
+#[test]
 fn postgres_a_unique_index_the_dropped_partial_one_implied_is_a_note() {
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\
         create unique index users_email_live on users (email) where legacy is null;";

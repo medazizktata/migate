@@ -12,7 +12,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use migate_core::engine;
-use migate_core::engine::category::{PARTITION, POLICY, ROW_LEVEL_SECURITY};
+use migate_core::engine::category::{
+    INCLUDE_INDEX, PARTITION, POLICY, ROW_LEVEL_SECURITY, VIEW_INDEX,
+};
 use migate_core::schema::{
     Column, DataType, Detail, ForeignKey, Generated, Index, IndexPart, Kind, Object, Snapshot,
     TypeFamily,
@@ -1121,12 +1123,12 @@ fn unmodelled_query() -> String {
             not_ext("p.oid")
         ),
         format!(
-            "select 'index on a materialized view ' || {named} || '.' || i.relname, pg_get_indexdef(x.indexrelid) \
+            "select '{VIEW_INDEX} ' || {named} || '.' || i.relname, pg_get_indexdef(x.indexrelid) \
              from pg_index x join pg_class i on i.oid = x.indexrelid {} where c.relkind = 'm' and {USER_SCHEMA}",
             rel("x.indrelid")
         ),
         format!(
-            "select 'index with INCLUDE columns ' || {named} || '.' || i.relname, pg_get_indexdef(x.indexrelid) \
+            "select '{INCLUDE_INDEX} ' || {named} || '.' || i.relname, pg_get_indexdef(x.indexrelid) \
              from pg_index x join pg_class i on i.oid = x.indexrelid {} \
              where x.indnkeyatts < x.indnatts and {TABLE} and {USER_SCHEMA}",
             rel("x.indrelid")

@@ -7,7 +7,6 @@ v7.1.0..v7.2.0	MG205	public.channels.type	fp-code	U	varchar to an enum of the va
 v7.1.0..v7.2.0	MG205	public.teams.type	fp-code	U	as above (I, O)
 v7.1.0..v7.2.0	MG205	public.uploadsessions.type	fp-code	U	as above (attachment, import)
 v7.5.0..v7.7.0	MG004	000094_threads_teamid.up.sql	ask	U	v7.5 shipped 000095 before 000094 (a backport); shipped
-v9.4.0..v9.5.0	MG801	index on a materialized view public.poststats.idx_poststats_userid	fp-schema	V	an index added to a materialized view; adding an index cannot break a reader
 v9.8.0..v9.9.0	MG101	public.trueupreviewhistory	true	V	v9.8.0's true_up_review_store.go selects from TrueUpReviewHistory; a v9.8 server on this schema fails that query
 v10.0.0..v10.1.0	MG402	public.remoteclusters.remote_clusters_site_url_unique	cost	V	no index on siteurl is left, so lookups by it scan the table; remoteclusters holds one row per connected server
 v11.4.0..v11.5.0	MG203	public.translations.state	fp-code	R	000152 says the table "should be empty": the feature was not live in the older release

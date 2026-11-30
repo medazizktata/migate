@@ -259,7 +259,8 @@ are left to MG411. A project with no `.squawk.toml` also goes without `prefer-ro
 schema diff reports itself (`ban-drop-column`, `renaming-column`, `adding-required-field`). A change to anything else (a
 policy, a domain, an exclusion constraint, a partition and the like) is named as not checked (MG801): only the base
 version's tests judged it. Not even they judge row-level security: they connect as the sandbox's superuser, which no
-policy restricts, unless they switch to another role.
+policy restricts, unless they switch to another role. A new index that is not unique, on a materialized view or with
+`INCLUDE` columns, is only a note: it cannot break the running app.
 
 Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,
 `"15"` for PostgreSQL): a SQL migration using syntax that version lacks is an error (MG701), PostgreSQL runs on that
