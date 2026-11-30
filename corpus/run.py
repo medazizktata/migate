@@ -72,7 +72,7 @@ def run(s, want):
     return json.loads(p.stdout) if p.stdout.strip() else None
 
 
-NOISE = {"MG810", "MG806"}  # "no test configured" note; engine-version note
+NOISE = {"MG806"}  # engine-version note; MG810 counts unless it is the "no test configured" note
 SQ_NOISE = {"prefer-robust-stmts", "prefer-bigint-over-int", "prefer-bigint-over-smallint", "prefer-text-field",
             "prefer-identity", "prefer-timestamptz", "ban-char-field", "require-table-schema"}
 OUT_OF_SCOPE = {"arbitrary-sql": "not a schema change", "fk-missing-index": "query performance, not a release decision",
@@ -90,7 +90,8 @@ def classify(s, d):
         return "migate gave no output"
     if d.get("outcome") == "could-not-check":
         return "migate errored"
-    f = [x for x in d["findings"] if x["rule"] not in NOISE and (x["rule"] != "MG411" or s["id"] in LOCK_CASES)]
+    f = [x for x in d["findings"] if x["rule"] not in NOISE and not (x["rule"] == "MG810" and x["severity"] == "note")
+         and (x["rule"] != "MG411" or s["id"] in LOCK_CASES)]
     native = [x for x in f if x["rule"] != "MG820"]
     sq = [x for x in f if x["rule"] == "MG820" and x["object"] not in SQ_NOISE]
     strong = lambda xs: [x for x in xs if x["severity"] in ("error", "warning")]

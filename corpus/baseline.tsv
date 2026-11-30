@@ -146,5 +146,5 @@ diag-change-default-value	flagged as the tools expect	MG209/e public.users.name;
 varchar-to-text-with-check-v2	flagged as the tools expect	MG301/e public.users.name_lower; MG411/w public.users; MG820/w changing-column-type; MG206/n public.users.name; MG810/n base tests
 diag-revoke-select-other-role-keeps	flagged as the tools expect	MG211/e public.users; MG810/n base tests
 confirm-revoke-with-old-app-test	flagged as the tools expect	MG211/e public.users; MG810/e base tests
-confirm-restart-sequence-with-old-app-test	flagged differently	MG604/e public.orders_id_seq; MG810/e base tests
+confirm-restart-sequence-with-old-app-test	flagged as the tools expect	MG604/e public.orders_id_seq; MG810/e base tests
 confirm-revoke-with-squawk-config	flagged as the tools expect	MG211/e public.users; MG820/w ban-revoke; MG810/n base tests
