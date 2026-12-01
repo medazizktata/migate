@@ -288,6 +288,12 @@ pub const RULES: &[Rule] = &[
         axes: "L",
     },
     Rule {
+        id: "MG414",
+        name: "index-built-blocking-writes",
+        description: "A plain CREATE INDEX (not CONCURRENTLY) on a table that already existed: PostgreSQL blocks every write to the table until the index is built, which on production's rows can take minutes. A lock timeout does not help; it bounds only the wait for the lock, not how long the build holds it. Use CREATE INDEX CONCURRENTLY, outside a transaction.",
+        axes: "L",
+    },
+    Rule {
         id: "MG413",
         name: "heavy-write-ahead-log",
         description: "The migrations wrote at least half as much write-ahead log as the data the tables held before them (PostgreSQL, once the tables hold 1 MB or more): a backfill, a rewrite or a delete of every row. Replicas replay all of it and fall behind while they do, serving stale reads during the deploy. The ratio holds at any row count; production writes more than the sandbox, which skips full-page writes. Batch the change, or run it when replicas can lag.",

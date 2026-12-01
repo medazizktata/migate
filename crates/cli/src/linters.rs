@@ -77,8 +77,10 @@ const LEFT_OUT: [&str; 4] = [
 ];
 
 /// Squawk's rules on a fact migate measures itself, on the throwaway database: whether a lock or statement timeout
-/// was in force (MG411, which also sees one production sets on the role).
-const MEASURED: [&str; 3] = [
+/// was in force (MG411, which also sees one production sets on the role), and whether an index build blocked writes
+/// to a table that already existed (MG414).
+const MEASURED: [&str; 4] = [
+    "require-concurrent-index-creation",
     "require-timeout-settings",
     "require-lock-timeout",
     "require-statement-timeout",
@@ -131,22 +133,22 @@ mod tests {
           {"file":"m.sql","line":1,"column":0,"level":"Warning",
            "message":"during normal index creation, table updates are blocked, but reads are still allowed",
            "note":null,"help":"use `concurrently` to avoid blocking writes",
-           "rule_name":"require-concurrent-index-creation","column_end":42,"line_end":1}
+           "rule_name":"require-concurrent-index-creation","column_end":42,"line_end":1},
+          {"file":"m.sql","line":1,"column":0,"level":"Warning",
+           "message":"adding a `UNIQUE` constraint requires an `ACCESS EXCLUSIVE` lock",
+           "note":null,"help":"create an index concurrently first",
+           "rule_name":"disallowed-unique-constraint","column_end":42,"line_end":1}
         ]"#;
         let f = parse_squawk(json, "migrations/0002.sql").unwrap();
         assert_eq!(f.len(), 1);
         assert_eq!(
             (f[0].rule, f[0].severity, f[0].object.as_str()),
-            (
-                "MG820",
-                Severity::Warning,
-                "require-concurrent-index-creation"
-            )
+            ("MG820", Severity::Warning, "disallowed-unique-constraint")
         );
         assert_eq!(
             f[0].message,
-            "Squawk require-concurrent-index-creation: during normal index creation, table updates are blocked, but \
-             reads are still allowed (use `concurrently` to avoid blocking writes)"
+            "Squawk disallowed-unique-constraint: adding a `UNIQUE` constraint requires an `ACCESS EXCLUSIVE` lock \
+             (create an index concurrently first)"
         );
         assert_eq!(f[0].at, Some(("migrations/0002.sql".to_string(), 2)));
         assert!(parse_squawk("[]", "m.sql").unwrap().is_empty());

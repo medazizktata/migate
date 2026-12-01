@@ -59,23 +59,23 @@ add-fk-cascade	flagged as the tools expect	MG303/e public.orders.orders_user_id_
 add-unique	flagged as the tools expect	MG302/e public.users.users_country_key; MG411/w public.users; MG820/w disallowed-unique-constraint; MG810/n base tests
 add-unique-index-partial-concurrently	flagged as the tools expect	MG302/e public.users.users_name_live; MG810/n base tests
 add-unique-using-index	passes as the tools expect	MG411/w public.users; MG302/n public.users.users_email_key; MG402/n public.users.users_email_idx; MG810/n base tests
-add-unique-new-column	passes as the tools expect	MG411/w public.users; MG820/w require-concurrent-index-creation; MG210/n public.users.handle; MG302/n public.users.users_handle; MG810/n base tests
+add-unique-new-column	flagged (stricter than the tools)	MG411/w public.users; MG414/w public.users; MG210/n public.users.handle; MG302/n public.users.users_handle; MG810/n base tests
 add-exclusion	named as not checked (MG801)	MG411/w public.users; MG801/w exclusion constraint public.users.users_name_excl; MG810/n base tests
 add-primary-key	flagged as the tools expect	MG204/e public.legacy_log.id; MG305/e public.legacy_log.legacy_log_pkey; MG411/w public.legacy_log; MG820/w adding-serial-primary-key-field; MG810/n base tests
 drop-fk	flagged as the tools expect	MG304/w public.orders.orders_user_id_fkey; MG411/w public.orders; MG411/w public.users; MG820/w ban-drop-constraint; MG810/n base tests
 rename-constraint	flagged as the tools expect	MG305/e public.users.users_pk; MG411/w public.users; MG820/w renaming-object; MG304/n public.users.users_pkey; MG810/n base tests
 add-check-domain	flagged as the tools expect, through Squawk (MG820)	MG411/w public.orders; MG801/w domain public.posint; MG820/w ban-alter-domain-with-add-constraint; MG810/n base tests
 drop-domain-cascade	flagged as the tools expect	MG201/e public.orders.qty; MG411/w public.orders; MG801/w domain public.posint; MG820/w ban-drop-domain; MG810/n base tests
-create-index	flagged as the tools expect	MG411/w public.users; MG820/w require-concurrent-index-creation; MG810/n base tests
+create-index	flagged as the tools expect	MG411/w public.users; MG414/w public.users; MG810/n base tests
 create-index-concurrently-in-tx	flagged as the tools expect	MG803/e head migrations; MG820/w ban-concurrent-index-creation-in-transaction; MG810/n base tests
 drop-index	flagged as the tools expect	MG411/w public.users; MG820/w require-concurrent-index-deletion; MG402/w public.users.users_country; MG810/n base tests
 reindex	flagged as the tools expect	MG411/w public.users; MG412/w public.users; MG820/w require-concurrent-reindex; MG810/n base tests
 vacuum-full	flagged as the tools expect	MG412/w public.users; MG810/n base tests
 lock-no-timeout	flagged as the tools expect	MG411/w public.users; MG210/n public.users.note; MG810/n base tests
 lock-with-timeout	passes as the tools expect	MG210/n public.users.note; MG810/n base tests
-statements-after-exclusive-lock	out of migate's stated scope	MG820/w require-concurrent-index-creation; MG210/n public.users.email2; MG810/n base tests
+statements-after-exclusive-lock	out of migate's stated scope	MG414/w public.users; MG210/n public.users.email2; MG810/n base tests
 detach-partition	flagged as the tools expect	MG105/e public.events; MG216/w public.events_2025; MG411/w public.events; MG820/w require-concurrent-partition-detach; MG810/n base tests
-fk-missing-index	out of migate's stated scope	MG411/w public.orders; MG820/w require-concurrent-index-creation; MG810/n base tests
+fk-missing-index	out of migate's stated scope	MG411/w public.orders; MG414/w public.orders; MG810/n base tests
 uncommitted-transaction	flagged as the tools expect	MG808/w migrations/0002_change.sql; MG820/w ban-uncommitted-transaction; MG810/n base tests
 nested-transaction	missed	MG411/w public.users; MG210/n public.users.note; MG810/n base tests
 drop-view	flagged as the tools expect	MG501/e public.user_names; MG411/w public.user_names; MG820/w ban-drop-view; MG810/n base tests
@@ -122,7 +122,7 @@ sqlite-add-required-column	flagged as the tools expect	MG203/e main.users.c2; MG
 sqlite-add-required-default	passes as the tools expect	MG210/n main.users.c3; MG810/n base tests
 sqlite-drop-table	flagged as the tools expect	MG101/e main.pets; MG810/n base tests
 sqlite-rename-column	flagged as the tools expect	MG201/e main.users.id; MG210/n main.users.oid; MG810/n base tests
-new-table-same-change	passes as the tools expect	MG411/w public.users; MG820/w ban-drop-table; MG820/w disallowed-unique-constraint; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-identity; MG820/w require-concurrent-index-creation; MG810/n base tests
+new-table-same-change	passes as the tools expect	MG411/w public.users; MG820/w ban-drop-table; MG820/w disallowed-unique-constraint; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-bigint-over-int; MG820/w prefer-identity; MG810/n base tests
 add-column-then-set-default	passes as the tools expect	MG411/w public.users; MG210/n public.users.joined; MG810/n base tests
 add-generated-virtual	passes as the tools expect	MG411/w public.users; MG208/n public.users.lname; MG810/n base tests
 add-fk-validate-separate	flagged (stricter than the tools)	MG303/e public.orders.orders_total_fk; MG411/w public.orders; MG411/w public.users; MG810/n base tests

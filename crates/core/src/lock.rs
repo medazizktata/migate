@@ -53,6 +53,31 @@ pub fn unguarded(locks: &[Lock]) -> Vec<Finding> {
         .collect()
 }
 
+/// One finding per table a plain `CREATE INDEX` built on (MG414): the build holds a lock that blocks the app's writes
+/// for as long as it takes, which a lock timeout does not shorten (it bounds only the wait). `CONCURRENTLY` takes a lock
+/// that blocks no write, so it never shows here.
+pub fn index_builds(locks: &[Lock]) -> Vec<Finding> {
+    let severity = crate::rules::rule("MG414").map_or(Severity::Warning, |r| r.severity());
+    let tables: std::collections::BTreeSet<&str> = locks
+        .iter()
+        .filter(|l| l.statement == "CREATE INDEX")
+        .map(|l| l.table.as_str())
+        .collect();
+    tables
+        .into_iter()
+        .map(|table| {
+            Finding::new(
+                "MG414",
+                severity,
+                table.to_string(),
+                "CREATE INDEX blocks every write to this table until the index is built, however long that takes \
+                 on production's rows; a lock timeout only bounds the wait before it. Use CREATE INDEX CONCURRENTLY \
+                 (outside a transaction)",
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +128,22 @@ mod tests {
             "{}",
             read[0].message
         );
+    }
+
+    #[test]
+    fn a_plain_index_build_is_reported_with_or_without_a_timeout() {
+        let f = index_builds(&[
+            lock("public.users", "CREATE INDEX", false, true),
+            lock("public.users", "CREATE INDEX", false, false),
+            lock("public.posts", "ALTER TABLE", true, false),
+        ]);
+        assert_eq!(
+            f.iter()
+                .map(|f| (f.rule, f.severity, f.object.as_str()))
+                .collect::<Vec<_>>(),
+            [("MG414", Severity::Warning, "public.users")]
+        );
+        assert!(f[0].message.contains("CONCURRENTLY"), "{}", f[0].message);
     }
 
     #[test]

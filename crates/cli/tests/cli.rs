@@ -3802,7 +3802,7 @@ fn pg_grants_repo(second: &str) -> Repo {
     r
 }
 
-/// A stand-in Squawk on PATH: it reports one index rule and one timeout rule, and says what it was given.
+/// A stand-in Squawk on PATH: it reports one constraint rule and one timeout rule, and says what it was given.
 fn stub_squawk(r: &Repo) -> String {
     use std::os::unix::fs::PermissionsExt;
     let bin = r.dir.join("stub-bin");
@@ -3815,7 +3815,7 @@ sql=$(cat)
 # The head checkout has the migration but not this stand-in, which only the repository folder holds.
 here=elsewhere; [ -f migrations/0002_change.sql ] && [ ! -d stub-bin ] && here=head
 cat <<JSON
-[{"file":"x","line":0,"column":0,"level":"Warning","message":"index blocks writes; args: $*; run in: $here; sql: $sql","note":null,"help":"use concurrently","rule_name":"require-concurrent-index-creation","column_end":1,"line_end":0},
+[{"file":"x","line":0,"column":0,"level":"Warning","message":"index blocks writes; args: $*; run in: $here; sql: $sql","note":null,"help":"use concurrently","rule_name":"disallowed-unique-constraint","column_end":1,"line_end":0},
  {"file":"x","line":0,"column":0,"level":"Warning","message":"no lock_timeout","note":null,"help":null,"rule_name":"require-lock-timeout","column_end":1,"line_end":0}]
 JSON
 exit 1
@@ -3840,8 +3840,7 @@ fn squawk_findings_on_added_postgres_migrations_are_mg820() {
     assert!(
         lines.len() == 1
             && lines[0].starts_with("warning")
-            && lines[0]
-                .contains("require-concurrent-index-creation (migrations/0002_change.sql:1)")
+            && lines[0].contains("disallowed-unique-constraint (migrations/0002_change.sql:1)")
             && lines[0].contains(
                 "args: --reporter json --stdin-filepath migrations/0002_change.sql --exclude \
                      prefer-robust-stmts,ban-drop-column,renaming-column,adding-required-field;"
@@ -3958,6 +3957,40 @@ fn postgres_a_lock_taken_on_a_live_table_without_a_timeout_is_mg411() {
         let (code, out, err) = sandbox_check(&pg_grants_repo(change), &[]);
         assert_eq!(code, 0, "{change}: {out}{err}");
         assert!(mg411(&out).is_empty(), "{change}: {out}");
+    }
+}
+
+#[test]
+fn postgres_a_plain_index_build_on_a_live_table_is_mg414() {
+    let mg414 = |out: &str| {
+        out.lines()
+            .filter(|l| l.contains("MG414"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    // A lock timeout bounds only the wait: the build still blocks writes for as long as it runs.
+    for change in [
+        "create index users_email on users (email);",
+        "set lock_timeout = '5s';\ncreate index users_email on users (email);",
+    ] {
+        let (code, out, err) = sandbox_check(&pg_grants_repo(change), &[]);
+        assert_eq!(code, 0, "{change}: {out}{err}");
+        let lines = mg414(&out);
+        assert!(
+            lines.len() == 1
+                && lines[0].starts_with("warning")
+                && lines[0].contains("public.users")
+                && lines[0].contains("CREATE INDEX CONCURRENTLY"),
+            "{change}: {out}"
+        );
+    }
+    for change in [
+        "create index concurrently users_email on users (email);",
+        "create table posts (id int primary key, body text);\ncreate index posts_body on posts (body);",
+    ] {
+        let (code, out, err) = sandbox_check(&pg_grants_repo(change), &[]);
+        assert_eq!(code, 0, "{change}: {out}{err}");
+        assert!(mg414(&out).is_empty(), "{change}: {out}");
     }
 }
 

@@ -240,7 +240,8 @@ waits, with no `lock_timeout` or `statement_timeout` set, for a lock that holds 
 already existed (`ALTER TABLE`, a plain `CREATE INDEX`, a new table referencing it) is a warning (MG411). Queued behind
 one long query, it would stall every query after it; set a timeout first and retry the deploy when it times out. A
 timeout production sets on the role or the connection, outside the migrations, goes in `settings` under `[sandbox]`. A
-table the migrations rewrote for a reason no other rule names (`VACUUM FULL`, `CLUSTER`, a column added with a volatile
+plain `CREATE INDEX` on such a table is a warning of its own, timeout or not (MG414): it blocks writes until the index
+is built, which a timeout does not shorten; `CREATE INDEX CONCURRENTLY` does not. A table the migrations rewrote for a reason no other rule names (`VACUUM FULL`, `CLUSTER`, a column added with a volatile
 default such as `clock_timestamp()`) is a warning too (MG412): the sandbox sees its files replaced. Migrations that
 write at least half as much write-ahead log as the data the tables held (a backfill of every row, a rewrite, a delete)
 are a warning (MG413), once the tables hold 1 MB: replicas replay it all and fall behind. A table attached as a
@@ -255,7 +256,7 @@ generated refuses its writes. A column made `GENERATED ALWAYS AS IDENTITY` is a 
 inserts that give it a value fail; `BY DEFAULT`, and serial turned into an identity, are not. Where
 [Squawk](https://squawkhq.com) is installed, migate runs it on the SQL migrations a change adds, with the project's
 `.squawk.toml` and `target_version`, and reports what it finds as MG820 under Squawk's own rule names; its timeout rules
-are left to MG411. A project with no `.squawk.toml` also goes without `prefer-robust-stmts` and the rules on changes the
+are left to MG411, and `require-concurrent-index-creation` to MG414. A project with no `.squawk.toml` also goes without `prefer-robust-stmts` and the rules on changes the
 schema diff reports itself (`ban-drop-column`, `renaming-column`, `adding-required-field`). A change to anything else (a
 policy, a domain, an exclusion constraint, a partition and the like) is named as not checked (MG801): only the base
 version's tests judged it. Not even they judge row-level security: they connect as the sandbox's superuser, which no

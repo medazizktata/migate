@@ -471,6 +471,7 @@ pub fn run(
     };
     let mut findings = too_new;
     findings.extend(migate_core::lock::unguarded(&locks));
+    findings.extend(migate_core::lock::index_builds(&locks));
     findings.extend(migate_core::wal::heavy(wal_written, table_bytes));
     findings.extend(migate_core::emptied::replaced_all(&added, &before));
     findings.extend(migate_core::rebuild::cascaded(
