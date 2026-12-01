@@ -855,6 +855,62 @@ impl engine::Database for Db<'_> {
         }
         psql(&self.0.bin, &self.0.url, &drops.concat()).map(|_| ())
     }
+
+    fn set_aside(&self) -> Result<(), String> {
+        let (admin, name) = self.0.maintenance();
+        let bin = &self.0.bin;
+        psql(bin, &admin, &format!("drop database if exists {ASIDE}"))?;
+        // Fails while another session uses the database (an image's background worker): no exact copy then.
+        psql(
+            bin,
+            &admin,
+            &format!("create database {ASIDE} template {}", quoted(name)),
+        )?;
+        // A copy holds the template's contents, not what belongs to the database itself: owner, grants, settings.
+        let name = name.replace('\'', "''");
+        psql(
+            bin,
+            &admin,
+            &format!(
+                "do $$ declare o oid := (select oid from pg_database where datname = '{name}'); \
+                 k oid := (select oid from pg_database where datname = '{ASIDE}'); begin \
+                 execute format('alter database {ASIDE} owner to %I', \
+                 (select pg_get_userbyid(datdba) from pg_database where oid = o)); \
+                 update pg_database set datacl = (select datacl from pg_database where oid = o) where oid = k; \
+                 insert into pg_db_role_setting select k, setrole, setconfig from pg_db_role_setting \
+                 where setdatabase = o; end $$"
+            ),
+        )
+        .map(|_| ())
+    }
+
+    fn put_back(&self) -> Result<(), String> {
+        let (admin, name) = self.0.maintenance();
+        let bin = &self.0.bin;
+        psql(
+            bin,
+            &admin,
+            &format!("drop database {} with (force)", quoted(name)),
+        )?;
+        psql(
+            bin,
+            &admin,
+            &format!("alter database {ASIDE} rename to {}", quoted(name)),
+        )
+        .map(|_| ())
+    }
+}
+
+/// The copy [`engine::Database::set_aside`] keeps, in the same server.
+const ASIDE: &str = "migate_set_aside";
+
+impl Server {
+    /// A superuser connection to `template1`, which every server has, for commands on the database itself; and the
+    /// database's name.
+    fn maintenance(&self) -> (String, &str) {
+        let (server, name) = self.url.rsplit_once('/').unwrap_or((&self.url, ""));
+        (format!("{server}/template1"), name)
+    }
 }
 
 /// Installed servers by major version, found through `install_dirs`: patterns such as

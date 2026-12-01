@@ -62,7 +62,8 @@ serving traffic, and does it match what production actually ran?**
    app breaks, the gate fails, and the pull request comment says which test and which change. *Built for SQLite and
    PostgreSQL, with the tests (not yet the models-and-queries fallback); the tests are first run on the old version's
    own database and on one with its tables dropped, so a run that never touched the database is reported as "not
-   checked". Planned: the pull request comment (today the end of the test output is shown) and the pre-boot mode Rails
+   checked"; the seeded database is copied first and put back after that run, so the run that judges the change starts
+   from the same rows. Planned: the pull request comment (today the end of the test output is shown) and the pre-boot mode Rails
    needs.*
 2. **A fast schema check.** It compares the schema before and after and names risky changes: dropped or renamed columns,
    NOT NULL without a default, narrowed types, new constraints or triggers. For a dropped column it checks whether any

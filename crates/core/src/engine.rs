@@ -144,4 +144,8 @@ pub trait Database {
     fn locks_taken(&self) -> Result<Vec<crate::lock::Lock>, String>;
     /// Drop every table and view not named in `keep` (a query, such as the history query). Throwaway databases only.
     fn drop_all_but(&self, keep: &str) -> Result<(), String>;
+    /// Keep a copy of the database as it is now, for [`Database::put_back`]. Fails when it cannot copy it exactly.
+    fn set_aside(&self) -> Result<(), String>;
+    /// Replace the database with the copy [`Database::set_aside`] kept, undoing whatever ran since.
+    fn put_back(&self) -> Result<(), String>;
 }

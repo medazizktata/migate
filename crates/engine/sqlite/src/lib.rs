@@ -953,6 +953,50 @@ impl engine::Database for File {
     fn drop_all_but(&self, keep: &str) -> Result<(), String> {
         drop_all_but(&self.0, keep).map_err(|e| e.0)
     }
+
+    fn set_aside(&self) -> Result<(), String> {
+        let (aside, files) = self.aside();
+        std::fs::create_dir_all(&aside).map_err(|e| format!("{}: {e}", aside.display()))?;
+        for (file, kept) in files {
+            if file.exists() {
+                std::fs::copy(&file, &kept).map_err(|e| format!("{}: {e}", file.display()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn put_back(&self) -> Result<(), String> {
+        let (aside, files) = self.aside();
+        for (file, kept) in files {
+            let done = if kept.exists() {
+                std::fs::rename(&kept, &file)
+            } else if file.exists() {
+                // A journal or WAL the tests left would be replayed onto the copy.
+                std::fs::remove_file(&file)
+            } else {
+                Ok(())
+            };
+            done.map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        std::fs::remove_dir(&aside).map_err(|e| format!("{}: {e}", aside.display()))
+    }
+}
+
+impl File {
+    /// Where [`engine::Database::set_aside`] keeps its copy: a folder beside the database, which a `*` pattern
+    /// matching files never picks; and each of the database's files with its copy's path.
+    fn aside(&self) -> (PathBuf, Vec<(PathBuf, PathBuf)>) {
+        let aside = self.0.with_file_name(".migate-set-aside");
+        let name = self.0.file_name().unwrap_or_default().to_string_lossy();
+        let files = ["", "-wal", "-shm", "-journal"]
+            .iter()
+            .map(|suffix| {
+                let file = format!("{name}{suffix}");
+                (self.0.with_file_name(&file), aside.join(file))
+            })
+            .collect();
+        (aside, files)
+    }
 }
 
 /// The database file: `db`, or the file `pattern` names (one `*` in the file name may match several; the one holding

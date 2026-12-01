@@ -953,6 +953,33 @@ print(con.execute("SELECT * FROM users UNION ALL SELECT id, email, legacy FROM u
 }
 
 #[test]
+fn sandbox_tests_that_insert_a_fixed_row_run_twice_from_the_same_rows() {
+    // The tests run before the migrations and after them; the second run must not meet the first one's row.
+    let fixed = OLD_APP
+        .replace(
+            "(email, legacy) VALUES (",
+            "(id, email, legacy) VALUES (1, ",
+        )
+        .replace("print(", "con.commit()\nprint(");
+    let r = sandbox_repo_with(
+        SANDBOX_TOML,
+        &fixed,
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    // The row stays in the database the check uses: a migration that drops the column still fails the old tests.
+    let r = sandbox_repo_with(
+        SANDBOX_TOML,
+        &fixed,
+        "ALTER TABLE users DROP COLUMN legacy;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(out.contains("MG810") && out.contains("legacy"), "{out}");
+}
+
+#[test]
 fn sandbox_works_from_inside_a_git_hook() {
     // Git sets these for hooks; migate's own git calls must not follow them to another repository.
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
@@ -1849,6 +1876,31 @@ fn pg_repo_from(first: &str, second: &str) -> Repo {
     r.write("migrations/0002_change.sql", second);
     r.commit("change");
     r
+}
+
+#[test]
+fn postgres_tests_that_insert_a_fixed_row_run_twice_from_the_same_rows() {
+    // The copy keeps what belongs to the database itself: a setting the old tests rely on.
+    let first = "create table users (id serial primary key, email text not null, legacy text);\n\
+        do $$ begin execute format('alter database %I set app.flag = %L', current_database(), 'on'); end $$;";
+    let r = Repo::new();
+    r.write("migate.toml", PG_TOML);
+    r.write("apply.sh", PG_APPLY);
+    r.write(
+        "old_app.sh",
+        "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" \
+         -c \"insert into users (id, email, legacy) values (1, 'a@b.c', current_setting('app.flag'))\"\n",
+    );
+    r.write("migrations/0001_init.sql", first);
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        "migrations/0002_change.sql",
+        "alter table users add column nickname text;",
+    );
+    r.commit("change");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
 }
 
 #[test]

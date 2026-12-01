@@ -412,9 +412,16 @@ pub fn run(
     }
     // Calibration, before the check: the tests must pass on their own version's database.
     if let Some(test) = &cfg.test {
+        // Put back after this run, so the run after the migrations starts from the seeded rows, not from those this
+        // one added: a test inserting a fixed id would fail there for no fault of the migrations.
+        let aside = set_aside(&*db);
         eprintln!("migate: running the base version's tests on its own database first");
         let mut out = kept.save("base-test", sh(&vars(test), &base_dir, &env)?)?;
         if !out.status.success() {
+            if aside {
+                db.put_back()?;
+                db.set_aside()?;
+            }
             // One retry: a one-off flake (a busy database while a runtime starts) should not cost the verdict.
             eprintln!(
                 "migate: the base version's tests failed on their own database; running them once again:\n{}",
@@ -428,6 +435,9 @@ pub fn run(
                  result after one would mean nothing:\n{}",
                 tail(&out)
             )));
+        }
+        if aside {
+            db.put_back()?;
         }
     }
     let rows_before = project_keys(db.row_counts()?);
@@ -675,6 +685,8 @@ pub fn run(
     match (&cfg.test, migrated) {
         (Some(test), true) => {
             let recorded = db.count_rows(history)?;
+            // The head version's tests write the rows the readback reads: on the migrated database as it was.
+            let aside = cfg.readback.is_some() && set_aside(&*db);
             eprintln!("migate: running the base version's tests against it");
             let out = kept.save("head-test", sh(&vars(test), &base_dir, &env)?)?;
             if !out.status.success() {
@@ -700,6 +712,9 @@ pub fn run(
                 } else {
                     // Rollback compatibility: rows the new version writes, read by the old one (CircleCI 2021).
                     if let Some(readback) = &cfg.readback {
+                        if aside {
+                            db.put_back()?;
+                        }
                         let rows = db.row_counts()?;
                         eprintln!(
                             "migate: writing rows with the head version's tests, then reading them with the base version"
@@ -766,6 +781,17 @@ pub fn run(
         format!("MG813 old-version-run-invalid: {why}. The schema findings stand; the tests judged nothing")
     });
     Ok((findings, engine, untested))
+}
+
+/// Whether the database could be set aside for a test run; when not, the next run meets the rows this one left.
+fn set_aside(db: &dyn migate_core::engine::Database) -> bool {
+    db.set_aside()
+        .map_err(|e| {
+            eprintln!(
+                "migate: the database cannot be copied ({e}); the next test run starts from the rows this one leaves"
+            )
+        })
+        .is_ok()
 }
 
 /// The findings placed at the migration that names their object, with every marker applied: a project's own marker
