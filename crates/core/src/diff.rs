@@ -169,6 +169,18 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
                 f.message.push_str(&hint);
             }
         }
+        // A first default on a nullable column: the running app's inserts that leave it out store a value where they
+        // stored NULL. Nothing it sends is refused, so it asks for a look rather than failing the check.
+        if let Change::Changed { base, head } = change
+            && let (Detail::Column(a), Detail::Column(b)) = (&base.detail, &head.detail)
+            && a.nullable
+            && a.default.is_none()
+            && b.default.is_some()
+        {
+            for f in out[start..].iter_mut().filter(|f| f.rule == "MG209") {
+                f.severity = Severity::Warning;
+            }
+        }
         if let (Change::Added(o), Some(table)) = (change, o.parent.as_deref())
             && constrained_columns(o).is_some_and(|(cols, one_enough)| {
                 let empty =
@@ -1591,6 +1603,22 @@ mod tests {
             with(v, column("a", 1, text(), nullable, default))
         };
         assert!(rules_between(at(true, None), at(true, Some("'y'"))).contains(&"MG209"));
+        // Nothing the running app sends is refused: a warning. A default that changes value stays an error.
+        let severity = |base: Vec<Object>, head: Vec<Object>| {
+            classify(&diff(&snap(base), &snap(head)))
+                .into_iter()
+                .filter(|f| f.rule == "MG209")
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            severity(at(true, None), at(true, Some("'y'"))),
+            [Severity::Warning]
+        );
+        assert_eq!(
+            severity(at(true, Some("'x'")), at(true, Some("'y'"))),
+            [Severity::Error]
+        );
         // NOT NULL with no default: an insert leaving it out already failed, so no row of the running app's changes.
         assert!(!rules_between(at(false, None), at(false, Some("'y'"))).contains(&"MG209"));
     }

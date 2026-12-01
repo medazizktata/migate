@@ -24,7 +24,7 @@ set-not-null-via-check	flagged (stricter than the tools)	MG204/e public.users.na
 set-not-null-temp-default	flagged as the tools expect	MG204/e public.users.name; MG411/w public.users; MG820/w adding-not-nullable-field; MG820/w ban-drop-default; MG810/n base tests
 drop-not-null	flagged as the tools expect	MG219/w public.users.email; MG411/w public.users; MG820/w ban-drop-not-null; MG810/n base tests
 drop-default	flagged as the tools expect	MG207/e public.users.nice; MG411/w public.users; MG820/w ban-drop-default; MG810/n base tests
-change-default	flagged as the tools expect	MG209/e public.users.name; MG411/w public.users; MG810/n base tests
+change-default	flagged as the tools expect	MG209/w public.users.name; MG411/w public.users; MG810/n base tests
 serial-to-int	flagged as the tools expect	MG207/e public.orders.id; MG603/e public.orders_id_seq; MG411/w public.orders; MG820/w ban-drop-default; MG820/w ban-drop-sequence; MG810/n base tests
 drop-generated-expression	flagged as the tools expect, through Squawk (MG820)	MG217/e public.users.lname; MG411/w public.users; MG820/w ban-drop-generated-expression; MG810/n base tests
 alter-generated-expression	flagged as the tools expect	MG208/w public.users.lname; MG411/w public.users; MG810/n base tests
@@ -132,7 +132,7 @@ text-to-citext	passes as the tools expect	MG411/w public.users; MG820/w changing
 timestamp-to-timestamptz-utc	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG206/n public.users.deleted_at; MG810/n base tests
 timestamp-precision-up	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG820/w prefer-timestamp-tz; MG206/n public.users.deleted_at; MG810/n base tests
 cidr-to-inet	passes as the tools expect	MG411/w public.users; MG820/w changing-column-type; MG206/n public.users.net; MG810/n base tests
-set-not-null-keep-default	flagged (stricter than the tools)	MG204/e public.users.name; MG209/e public.users.name; MG411/w public.users; MG820/w adding-not-nullable-field; MG810/n base tests
+set-not-null-keep-default	flagged (stricter than the tools)	MG204/e public.users.name; MG209/w public.users.name; MG411/w public.users; MG820/w adding-not-nullable-field; MG810/n base tests
 x-drop-unique-used-by-on-conflict	flagged as the tools expect, through Squawk (MG820)	MG411/w public.users; MG820/w ban-drop-constraint; MG304/n public.users.users_email_key; MG810/n base tests
 x-set-unlogged	flagged differently	MG215/e public.orders; MG411/w public.orders; MG412/w public.orders; MG810/n base tests
 x-change-collation	flagged as the tools expect	MG206/w public.users.email; MG411/w public.users; MG820/w changing-column-type; MG810/n base tests

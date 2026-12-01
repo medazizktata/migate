@@ -224,7 +224,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG209",
         name: "change-default",
-        description: "A column's default changed, or a nullable column gained one. The running app, and anything with a cached schema, may rely on the old value.",
+        description: "A column's default changed, or a nullable column gained one. The running app, and anything with a cached schema, may rely on the old value. A first default on a nullable column is a warning: the running app's inserts that leave the column out store it where they stored NULL, and none is refused.",
         axes: "B",
     },
     Rule {
