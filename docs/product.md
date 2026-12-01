@@ -228,3 +228,19 @@ planned before large-database support is claimed.
 | First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`): a binary for x86-64 Linux; no npm, pip, Homebrew or GitHub Action package yet |
 
 Name: migate. Licence: Apache-2.0. Language: Rust.
+
+## Direction (the owner's, 2026-11-19)
+
+- The goal is any database and any host, reached through the architecture: the ledger and production-history layers
+  work for every engine from the first release; breaking-change detection is a plug-in per engine (a throwaway database
+  plus a schema reader), and reaching production is a plug-in per host.
+- D1 is one host of the SQLite engine, the way RDS is one host of PostgreSQL. SQLite is the first engine to build and
+  dogfood; PostgreSQL ships in the same first release and leads the public launch.
+- Independent and pluggable into any system; no vendor is a dependency of the core. The general solution comes first;
+  a feature dedicated to one vendor only once it works for most databases.
+- Rust; Apache-2.0; pure open source, no revenue.
+
+## Next
+
+- The next release (`docs/releasing.md`): the work on `main` since 0.1.0, once it is tried on real projects
+  (`docs/end-to-end-testing/`).

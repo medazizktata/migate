@@ -1,0 +1,29 @@
+# Contributing to migate
+
+The project's rules for commits and verification are in [`CLAUDE.md`](CLAUDE.md); the architecture in
+[`docs/architecture-decisions/0001-hexagonal-core.md`](docs/architecture-decisions/0001-hexagonal-core.md).
+
+## Development
+
+- Rust is pinned in `rust-toolchain.toml` (1.93.1). `scripts/check.sh` and the pre-commit hook run on that toolchain
+  whatever the PATH says (`scripts/pinned-toolchain.sh`): they put rustup's tools first and refuse a cargo, clippy or
+  rustfmt of another build, since a newer clippy passes what CI's fails. `just doctor` shows what your shell resolves.
+- `just` lists the usual commands: `just check`, `just test`, `just lint`, `just fmt`. Run `just hooks` once per clone
+  to enable the hooks in `.githooks`: pre-commit (spelling for docs; format and clippy for the packages a change
+  touches; CI runs the tests and the full suite on the push) and commit-msg (the message rule in `CLAUDE.md`). Skip it
+  if your global `core.hooksPath` already calls a repository's `.githooks`.
+- The code follows `docs/architecture-decisions/0001-hexagonal-core.md`: a pure core, ports added only when needed.
+- `bash scripts/check.sh` runs the checks of CI's main job, on the same pinned toolchain: rustfmt, clippy (lints and
+  type checks, `-D warnings`), rustdoc, tests, the core dependency rule, cargo-deny (advisories, licences, sources),
+  shellcheck, actionlint and typos. It leaves out CI's other two jobs: the minimum Rust version and the PostgreSQL
+  versions. A missing tool fails the run; `MIGATE_ALLOW_MISSING=1` runs what is installed.
+- CI (`.github/workflows/ci.yml`) runs that script, checks the minimum Rust version (1.89) and runs the PostgreSQL
+  tests on 15 to 19 (a pull request: 15, 19 and the image's; `scripts/ci-pg-versions.sh`); its actions are pinned to commit SHAs. It runs on GitHub's runners, and a run that fails there runs
+  again on a self-hosted runner (`docs/ci-runner.md`).
+- Every rule migate enforces gets a case it must fail and one it must pass, and is shown failing by deliberate sabotage
+  before it is trusted.
+
+**Known local issue (development Mac):** `/opt/homebrew/bin` comes before rustup's `~/.cargo/bin` on the PATH, so a
+plain `cargo clippy` in a shell runs Homebrew's newer clippy. The checks and the hook are not affected (they pin the
+toolchain themselves); commands typed by hand are. The fix, still open, is to put `~/.cargo/bin` first on the PATH
+or to keep a single Rust install.

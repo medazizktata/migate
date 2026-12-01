@@ -1,0 +1,139 @@
+# Setting up the sandbox
+
+The `[sandbox]` section of `migate.toml` turns on migate's primary check: a throwaway database migrated at the base
+branch and at HEAD, and the base version's tests run against the migrated one. What each finding means is in
+[`docs/checks.md`](../checks.md).
+
+## The basic set-up
+
+`migate check` always checks the migration files against the ledger and the order rules (no database needed). With a
+`[sandbox]` section in `migate.toml` it also migrates a throwaway SQLite or PostgreSQL database at the base branch and
+at HEAD, reports breaking schema changes, and runs the base version's tests against the migrated database:
+
+```toml
+migrator = "drizzle"
+base = "origin/main"
+
+[sandbox]
+env = { DATABASE_URL = "file:{db}" }   # the variable your project reads; {db} is the throwaway database's path
+setup = "pnpm install --frozen-lockfile"   # run in each checkout first
+seed = "pnpm run seed"                 # optional: rows, so a migration that loses rows or values is caught
+test = "pnpm test"                     # the base version's tests: run on base's own database, at head, and on an
+                                       # emptied copy, so a run that never used the database is "not checked"
+readback = "pnpm run readback"         # optional: the base version reads every row the head version's tests wrote,
+                                       # as after a rollback (MG812); load each row with the old code's models
+timeout = "60m"                        # optional, the default: past it the run is stopped and nothing is checked
+```
+
+## Cloudflare D1
+
+For Cloudflare D1, migate runs `wrangler d1 migrations apply --local` into its own folder and finds the database
+there; it only needs the database's name from your wrangler configuration:
+
+```toml
+migrator = "wrangler-d1"
+[sandbox]
+database_name = "app"
+test = "pnpm test"
+```
+
+That is for Wrangler's own SQL migrations. An app whose ORM writes the migrations (Payload, Drizzle) and runs them on
+D1 names its ORM's migrator instead, and usually its own migrate script: the bundled Payload command,
+`npx --no payload migrate` at the repository root, finds nothing in a monorepo where Payload is installed in one app.
+This set-up ran on such an app (Payload on D1, pnpm workspaces):
+
+```toml
+migrator = "payload"
+out_of_order = "block"                 # when your own runner refuses a late migration
+[sandbox]
+shared = "apps/web/.wrangler"          # where the app keeps its local D1, inside the checkout
+database = "{dir}/shared/state/v3/d1/miniflare-D1DatabaseObject/*.sqlite"
+migrate = "pnpm db:migrate"            # the project's own script, run at the repository root
+setup = "pnpm install --frozen-lockfile"
+seed = "pnpm run seed"                 # a suite that deletes its own rows leaves nothing to show lost data
+test = "pnpm --filter api test:int"
+```
+
+## PostgreSQL
+
+For PostgreSQL, migate starts a throwaway server from the machine's own Postgres (found on PATH, in the usual install
+folders, or at `MIGATE_PG_BIN`) and stops it when the run ends or is cancelled. Tested with PostgreSQL 15, 16, 17,
+18 and 19:
+
+```toml
+[sandbox]
+engine = "postgres"
+env = { DATABASE_URL = "{url}" }   # postgresql://postgres:<password>@127.0.0.1:<free port>/migate
+test = "pnpm test"
+settings = { lock_timeout = "5s" } # optional: what production's role or connection sets, for every session
+```
+
+### Supabase
+
+For Supabase, migate runs `supabase migration up --include-all` against that server, with no Docker. First it loads
+what a Supabase database has before any migration: the API roles (`anon`, `authenticated`, `service_role`), the auth
+schema (`auth.users`, `auth.uid()`, `auth.jwt()`), storage (`storage.buckets`, `storage.objects`), `pgcrypto` and
+`uuid-ossp` in the `extensions` schema with `postgres`'s search path, the `supabase_realtime` publication, the
+default grants new tables get, and the realtime service's schema (`realtime.messages`, `realtime.send()`,
+`realtime.topic()`). It is Supabase's own SQL at the versions Supabase CLI 2.121 pins, bundled
+(`scripts/supabase-baseline.sh` and, with Docker, `scripts/supabase-realtime.sh` regenerate it), and is skipped when
+the project's own `setup` already made an `auth` schema. Then, because `migration up` never runs `supabase/roles.sql`
+and `db push --include-roles` does at deploy, migate runs head's once with the server's own `psql`. A project that
+sets its own `migrate` runs these itself: `{psql}` is that client's path and `{files}` the folder holding the bundled
+`baseline.sql` and `realtime.sql`. On PostgreSQL 18 and
+later, migate also loads stand-ins for the extensions only Supabase's image has (`pg_net`, `supabase_vault`,
+`pg_cron`), and installs vault as that image does: each extension's own SQL at the version Supabase pins, its C
+functions made into no-ops (`scripts/supabase-extensions.sh` regenerates them), so migrations that create or call them
+run; nothing is sent, encrypted or scheduled. Not included: extensions that are real data types (`vector`, `postgis`:
+install them for the sandbox's PostgreSQL), `wrappers`, and the daily partitions of `realtime.messages` (a migration
+that inserts into it directly fails here). The migrations run as the sandbox's superuser `postgres`, where Supabase's
+`postgres` is not one, so a migration Supabase refuses for lack of a privilege can pass here.
+
+### Production's own image
+
+To run production's own image instead, name it: `image = "postgres:17.6"` under `[sandbox]` starts the throwaway
+database as a container through the `docker` command (podman, Colima and OrbStack provide one), pulling the image if
+it is missing, and removes the container when the run ends, is cancelled, passes its time limit, or, for a run killed
+outright, when the next run starts. The image's own configuration stays, so its preloaded extensions load; `settings`
+apply to its database (`ALTER DATABASE ... SET`), and one only a server restart can change is refused. migate reads
+the catalog as the image's superuser (its `POSTGRES_USER`); `{url}` connects as `postgres`, which Supabase's image
+(`supabase/postgres`) makes a non-superuser, as production does. `psql` is still the machine's own. Tested with the
+official `postgres` image; Supabase's image is not tested yet.
+
+## Production's engine version
+
+Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,
+`"15"` for PostgreSQL): a SQL migration using syntax that version lacks is an error (MG701), PostgreSQL runs on that
+major when it is installed, and the run says what it could not check on production's version (MG806). On SQLite, a
+migration in another language (TypeScript, Python, Ruby) is checked through the schema it leaves: a table, view, index
+or trigger it creates or changes. A statement that leaves no trace there, such as `ALTER TABLE ... DROP COLUMN`, is
+reported as not checked (MG801), not passed.
+
+Cloudflare D1 neither publishes its SQLite version nor lets a query read it: `sqlite_version()` is outside its function
+allowlist. Probe a feature instead: `select 1_000` succeeds from SQLite 3.46.0 on. D1 refuses functions outside that
+allowlist (`json_pretty()`, `if()`) whatever its version; local Wrangler enforces the same list, so a sandbox that
+migrates through Wrangler fails on them (MG803) as production would.
+
+## Files your repository does not hold
+
+migate's checkouts are fresh, so the files your `.gitignore` keeps out (`.env`, `.dev.vars`) are not there, and a suite
+that needs them fails before checking anything. Write them in `setup`, which runs first in each checkout, from the
+project's committed example or the script your CI uses; never copy your own, which hold real secrets:
+
+```toml
+setup = "cp apps/web/.env.example apps/web/.env && pnpm install --frozen-lockfile"
+```
+
+## Test frameworks that build their own database
+
+Test frameworks that build their own test database must be told to use the migrated one, or migate cannot judge the
+run:
+
+- **Django:** `test = "python manage.py test --keepdb"`, with `DATABASES["default"]["TEST"]["NAME"]` set to the
+  migrated database (`migate` on Postgres, the `{db}` file on SQLite). Without `--keepdb` Django rebuilds the database
+  from the old migrations and the run proves nothing.
+- **Rails:** `DATABASE_URL` set to `{url}`, `PARALLEL_WORKERS=1` (workers rebuild their own databases) and
+  `config.active_record.maintain_test_schema = false` in the test environment (otherwise Rails reloads the old
+  `schema.rb` over the migrated database).
+
+Migrate commands that use `npx` never download a package the project does not have.
