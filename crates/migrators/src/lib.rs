@@ -541,6 +541,7 @@ impl Migrator {
             {
                 continue;
             }
+            // A generated file says so in a comment; everything else is read without its comments.
             if generated.iter().any(|g| g.is_match(text)) {
                 if listed.is_none()
                     && names_table.is_match(text)
@@ -550,6 +551,7 @@ impl Migrator {
                 }
                 continue;
             }
+            let text = &without_comments(path, text);
             if def.with_table && !names_table.is_match(text) {
                 continue;
             }
@@ -709,6 +711,91 @@ pub struct Tools {
     pub postgres_bin_dirs: Vec<String>,
     /// Variables set for every sandbox command (`{dir}` is the run's database folder); the project's own values win.
     pub env: BTreeMap<String, String>,
+    /// How each language writes comments and strings.
+    pub languages: Vec<Language>,
+}
+
+/// A language's comments, and the strings a comment marker inside of is no comment.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Language {
+    /// File extensions, without the dot.
+    pub extensions: Vec<String>,
+    /// Markers of a comment that runs to the line's end.
+    pub line: Vec<String>,
+    /// Opening and closing markers of a comment that may span lines.
+    #[serde(default)]
+    pub block: Vec<[String; 2]>,
+    /// Characters that open a string ending at the same character, or at the line's end.
+    pub quotes: String,
+    /// Characters that open a string that may span lines.
+    #[serde(default)]
+    pub long_quotes: String,
+}
+
+/// `text` with its comments blanked out, by the language of `path`'s extension: each comment character becomes a
+/// space and each newline stays, so line numbers hold. Unchanged for a language `tools.toml` does not list.
+pub fn without_comments(path: &str, text: &str) -> String {
+    let ext = path.rsplit_once('.').map_or("", |(_, e)| e);
+    let Some(lang) = tools()
+        .languages
+        .iter()
+        .find(|l| l.extensions.iter().any(|e| e == ext))
+    else {
+        return text.to_string();
+    };
+    let blank = |s: &str| {
+        s.chars()
+            .map(|c| if c == '\n' { '\n' } else { ' ' })
+            .collect::<String>()
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    // The character that closes the string being read, and whether a newline closes it too.
+    let mut string: Option<(char, bool)> = None;
+    while let Some(c) = rest.chars().next() {
+        let len = c.len_utf8();
+        if let Some((close, long)) = string {
+            let escaped = c == '\\' && rest.len() > len;
+            let take = if escaped {
+                len + rest[len..].chars().next().map_or(0, char::len_utf8)
+            } else {
+                len
+            };
+            if c == close || (c == '\n' && !long) {
+                string = None;
+            }
+            out.push_str(&rest[..take]);
+            rest = &rest[take..];
+            continue;
+        }
+        if lang.line.iter().any(|m| rest.starts_with(m.as_str())) {
+            let end = rest.find('\n').unwrap_or(rest.len());
+            out.push_str(&blank(&rest[..end]));
+            rest = &rest[end..];
+            continue;
+        }
+        if let Some([open, close]) = lang
+            .block
+            .iter()
+            .find(|[o, _]| rest.starts_with(o.as_str()))
+        {
+            let end = rest[open.len()..]
+                .find(close.as_str())
+                .map_or(rest.len(), |i| open.len() + i + close.len());
+            out.push_str(&blank(&rest[..end]));
+            rest = &rest[end..];
+            continue;
+        }
+        if lang.quotes.contains(c) {
+            string = Some((c, false));
+        } else if lang.long_quotes.contains(c) {
+            string = Some((c, true));
+        }
+        out.push(c);
+        rest = &rest[len..];
+    }
+    out
 }
 
 /// The bundled `tools.toml`, parsed once. It ships inside the binary and a test parses it, so a failure here is a
@@ -1015,6 +1102,22 @@ mod tests {
     }
 
     #[test]
+    fn comments_are_blanked_where_they_are_comments_only() {
+        assert_eq!(
+            without_comments("a.py", "x = 1  # note\ny = '#not' # n\n"),
+            "x = 1        \ny = '#not'    \n"
+        );
+        assert_eq!(
+            without_comments("a.ts", "a /* b\nc */ d // e\nf = `g\n// h` 'i\\'j'\n"),
+            "a     \n     d     \nf = `g\n// h` 'i\\'j'\n"
+        );
+        // An unclosed quote ends at the line's end, so it cannot hide the comments of the lines after it.
+        assert_eq!(without_comments("a.py", "x = 'a\n# c\n"), "x = 'a\n   \n");
+        // A language migate does not know is read as it is.
+        assert_eq!(without_comments("a.lua", "-- legacy\n"), "-- legacy\n");
+    }
+
+    #[test]
     fn each_orm_says_in_its_own_way_whether_old_code_uses_a_column() {
         let used = |m: &str, files: &[(&str, &str)], table: &str, column: &str| {
             get(m)
@@ -1183,6 +1286,62 @@ mod tests {
                 "legacy"
             ),
             at(q, 1)
+        );
+        // A comment naming the column is no use of it; the same name in a string is, whatever marker the string holds.
+        for (path, text) in [
+            (
+                q,
+                "# legacy is no longer read here\nrows = db.execute('SELECT id FROM users')\n",
+            ),
+            (
+                "src/app.js",
+                "// legacy was dropped\n/* legacy\n */ db.prepare('SELECT id FROM users')\n",
+            ),
+            (
+                "src/app.go",
+                "/* legacy */ rows := db.Query(`SELECT id FROM users`) // legacy\n",
+            ),
+        ] {
+            for m in ["wrangler-d1", "supabase", "dbmate"] {
+                assert_eq!(
+                    used(m, &[(path, text)], "users", "legacy"),
+                    ColumnUse::NotUsed,
+                    "{m}: {text}"
+                );
+            }
+        }
+        for (path, text, line) in [
+            (
+                q,
+                "# the users query\nrows = db.execute('SELECT legacy FROM users -- # kept')\n",
+                2,
+            ),
+            (
+                "src/app.js",
+                "const url = 'https://x/#legacy'; // users\ndb.prepare(`SELECT legacy\nFROM users`)\n",
+                1,
+            ),
+            (
+                "src/lib.rs",
+                "fn f<'a>(x: &'a str) {} // a lifetime\nconn.query(\"SELECT legacy FROM users\")\n",
+                2,
+            ),
+        ] {
+            let found = used("wrangler-d1", &[(path, text)], "users", "legacy");
+            assert!(
+                matches!(&found, ColumnUse::UsedAt(at) if at[0] == (path.to_string(), line)),
+                "{text}: {found:?}"
+            );
+        }
+        // A Rails ignore list commented out ignores nothing: the column is still loaded.
+        assert_eq!(
+            used(
+                "rails",
+                &[(model, "# self.ignored_columns += %w[legacy]\n")],
+                "users",
+                "legacy"
+            ),
+            ColumnUse::UsedByDefault
         );
         // Raw SQL: tests, schema dumps and a table named far away are not the code serving traffic.
         let test = "apps/server/__tests__/users.test.ts";

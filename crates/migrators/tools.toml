@@ -39,3 +39,53 @@ postgres_bin_dirs = [
 WRANGLER_LOG_PATH = "{dir}/wrangler/logs"           # Wrangler: debug logs
 WRANGLER_REGISTRY_PATH = "{dir}/wrangler/registry"  # Wrangler: the dev registry
 WRANGLER_SEND_METRICS = "false"                     # Wrangler: no usage telemetry from a sandbox
+
+# How each language writes comments, so a column named only in one is not counted as the code using it (MG212).
+# Outside strings only: `quotes` open a string that ends at the same character or at the line's end, `long_quotes` one
+# that may span lines. A language not listed is read as it is. Rust has no `'` here: a lifetime ('a) is no string.
+[[languages]]
+extensions = ["py"]
+line = ["#"]
+quotes = "\"'"
+
+[[languages]]
+extensions = ["rb"]
+line = ["#"]
+quotes = "\"'"
+
+[[languages]]
+extensions = ["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"]
+line = ["//"]
+block = [["/*", "*/"]]
+quotes = "\"'"
+long_quotes = "`"
+
+[[languages]]
+extensions = ["go"]
+line = ["//"]
+block = [["/*", "*/"]]
+quotes = "\"'"
+long_quotes = "`"
+
+[[languages]]
+extensions = ["java", "kt", "cs"]
+line = ["//"]
+block = [["/*", "*/"]]
+quotes = "\"'"
+
+[[languages]]
+extensions = ["rs"]
+line = ["//"]
+block = [["/*", "*/"]]
+quotes = "\""
+
+[[languages]]
+extensions = ["php"]
+line = ["//", "#"]
+block = [["/*", "*/"]]
+quotes = "\"'"
+
+[[languages]]
+extensions = ["prisma"]
+line = ["//"]
+quotes = "\""

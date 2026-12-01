@@ -86,7 +86,8 @@ constraint on a column the same change adds, empty in every existing row after t
 
 A dropped or renamed column the version still serving traffic uses is an error no contract marker can accept
 (MG212): stop using it in one release, drop it in the next. Each migrator's file says how its code names a column, and
-what that cannot see:
+what that cannot see. A name in a comment does not count, in the languages `tools.toml` lists (Python, Ruby,
+JavaScript and TypeScript, Go, Java, Kotlin, C#, Rust, PHP, Prisma); in a string, it does:
 
 | Migrator | The old code uses a column when | It cannot see |
 |---|---|---|
