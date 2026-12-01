@@ -50,6 +50,16 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/al.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/al.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP/bin" actionlint
+      # The tests run on the runner image's PostgreSQL, which the PostgreSQL jobs then skip (scripts/ci-pg-versions.sh).
+      - name: PostgreSQL for the sandbox tests, from the runner image
+        run: |
+          pg=$(bash scripts/ci-pg-versions.sh image)
+          if [ -n "$pg" ]; then
+            echo "MIGATE_PG_BIN=/usr/lib/postgresql/$pg/bin" >> "$GITHUB_ENV"
+            echo "::notice::the runner image ships PostgreSQL $pg; the check job's tests run on it"
+          else
+            echo "::notice::the runner image ships no supported PostgreSQL; every version runs in its own job"
+          fi
       - run: bash scripts/check.sh
 
   msrv:
@@ -67,13 +77,35 @@ jobs:
       # `+1.89` beats rust-toolchain.toml; without it this job would silently check with the pinned 1.93.1.
       - run: cargo +1.89 check --workspace --all-targets --locked
 
+  # Which versions get a job of their own: on a pull request the oldest and newest supported, otherwise all of them,
+  # less the runner image's, which the check job already tests. Read on the runner itself, so a new image is followed.
+  versions:
+    name: PostgreSQL versions to test
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }} # GitHub's, or the fallback's (docs/ci-runner.md)
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          matrix=$(bash scripts/ci-pg-versions.sh matrix "$EVENT")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "::notice::PostgreSQL jobs: $matrix (the check job tests the image's: $(bash scripts/ci-pg-versions.sh image))"
+
   postgres:
     name: PostgreSQL ${{ matrix.pg }}
+    needs: versions
+    if: needs.versions.outputs.matrix != '[]'
     runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }} # GitHub's, or the fallback's (docs/ci-runner.md)
     strategy:
       fail-fast: false
       matrix:
-        pg: [15, 16, 17, 18, 19]
+        pg: ${{ fromJSON(needs.versions.outputs.matrix) }}
     env:
       PG: ${{ matrix.pg }}
     steps:

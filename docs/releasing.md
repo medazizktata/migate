@@ -11,7 +11,7 @@ workflow that fails on GitHub's runners, or that GitHub does not start, runs aga
 |---|---|---|---|
 | every push, every pull request | `guard.yml` | nothing sensitive in the history | about 1 |
 | a tag `v*` | `release.yml` | the full suite (`ci.yml`), a Linux binary, the GitHub release | about 13, build included |
-| every push to main, every pull request, or by hand | `ci.yml` | the full suite: all checks, minimum Rust, PostgreSQL 15-19 | about 13 |
+| every push to main, every pull request, or by hand | `ci.yml` | the full suite: all checks, minimum Rust, PostgreSQL 15-19 (on a pull request 15 and 19 in jobs of their own, and the runner image's, 18 today, in the checks) | about 13; a pull request about 7 less |
 | by hand | `release.yml` | a dry run: the suite and the build, no release | about 13 |
 | the 1st of each month, or by hand | `mutants.yml` | mutation testing of `migate-core`, and of the SQL scanner | about 19, plus about 7 (the scanner, measured locally) |
 | Mondays, or by hand | `runner-cleanup.yml` | old Rust toolchains and runner logs on the self-hosted runner | under 1 |

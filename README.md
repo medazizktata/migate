@@ -322,7 +322,7 @@ Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--fo
   shellcheck, actionlint and typos. It leaves out CI's other two jobs: the minimum Rust version and the PostgreSQL
   versions. A missing tool fails the run; `MIGATE_ALLOW_MISSING=1` runs what is installed.
 - CI (`.github/workflows/ci.yml`) runs that script, checks the minimum Rust version (1.89) and runs the PostgreSQL
-  tests on 15 to 19; its actions are pinned to commit SHAs. It runs on GitHub's runners, and a run that fails there runs
+  tests on 15 to 19 (a pull request: 15, 19 and the image's; `scripts/ci-pg-versions.sh`); its actions are pinned to commit SHAs. It runs on GitHub's runners, and a run that fails there runs
   again on a self-hosted runner (`docs/ci-runner.md`).
 - Every rule migate enforces gets a case it must fail and one it must pass, and is shown failing by deliberate sabotage
   before it is trusted.
