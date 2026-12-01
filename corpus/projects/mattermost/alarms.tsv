@@ -6,7 +6,7 @@ v6.7.0..v7.0.0	MG004	000081_threads_deleteat.up.sql	ask	V	000081 is an empty pla
 v7.1.0..v7.2.0	MG205	public.channels.type	fp-code	V	v7.1.0's Channel.IsValid refuses any type but O, P, D and G: the enum's values
 v7.1.0..v7.2.0	MG205	public.teams.type	fp-code	V	v7.1.0's Team.IsValid refuses any type but O and I: the enum's values
 v7.1.0..v7.2.0	MG205	public.uploadsessions.type	fp-code	V	v7.1.0's UploadType.IsValid refuses any type but attachment and import: the enum's values
-v7.5.0..v7.7.0	MG004	000094_threads_teamid.up.sql	ask	V	000094 is an empty placeholder ("Replaced by 000096"): nothing to order
+v7.5.0..v7.7.0	MG004	000094_threads_teamid.up.sql	note	V	000094 is an empty placeholder ("Replaced by 000096"): nothing to order. Since migate reads which objects a late file touches, a note
 v9.8.0..v9.9.0	MG101	public.trueupreviewhistory	true	V	v9.8.0's true_up_review_store.go selects from TrueUpReviewHistory; a v9.8 server on this schema fails that query
 v10.0.0..v10.1.0	MG402	public.remoteclusters.remote_clusters_site_url_unique	cost	V	no index on siteurl is left, so lookups by it scan the table; remoteclusters holds one row per connected server
 v11.4.0..v11.5.0	MG203	public.translations.state	fp-code	R	000152 says the table "should be empty": the feature was not live in the older release
@@ -16,9 +16,9 @@ v11.4.0..v11.5.0	MG402	public.translations.idx_translations_updateat	cost	R	repl
 v11.6.0..v11.7.0	MG302	public.accesscontrolpolicies.idx_accesscontrolpolicies_name_type	true	V	v11.6.0 checks no name uniqueness in the store, the API or the model, so an older server saving a parent policy under a taken name now gets an error instead of a duplicate; an admin action, so minor
 v11.6.0..v11.7.0	MG402	public.propertyfields.idx_propertyfields_unique	cost	U	the replacement is partial (ObjectType = ''), so an older query that does not say ObjectType cannot use it; table size not known
 v11.7.0..v11.8.0	MG502	public.attributeview	fp-code	R	the view now keeps only user attributes; 000242 says older servers read user attributes from it
-v11.7.0..v11.8.0	MG004	000168_add_linked_field_id_to_property_fields.up.sql	ask	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent
-v11.7.0..v11.8.0	MG004	000169_create_linked_field_id_index.up.sql	ask	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent
-v11.7.0..v11.8.0	MG004	000170_add_property_groups_version.up.sql	ask	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent
+v11.7.0..v11.8.0	MG004	000168_add_linked_field_id_to_property_fields.up.sql	note	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent. Since migate reads which objects a late file touches, a note
+v11.7.0..v11.8.0	MG004	000169_create_linked_field_id_index.up.sql	note	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent. Since migate reads which objects a late file touches, a note
+v11.7.0..v11.8.0	MG004	000170_add_property_groups_version.up.sql	note	V	000171, shipped first, drops idx_propertyfields_protected; 000168-000170 add LinkedFieldID, its index and PropertyGroups.Version: independent. Since migate reads which objects a late file touches, a note
 v11.7.0..v11.8.0	MG605	public.channel_type	ask	U	new values BO, BP; the old code reads the column into a Go string type (checked at v11.7.0), so reading the row does not fail; what it does with the value was not checked
 v11.7.0..v11.8.0	MG605	public.permission_level	ask	U	new value admin; as above
 v11.8.0..v11.9.0	MG502	public.attributeview	fp-code	R	adds a case for a new field type (rank) the older release never wrote
@@ -28,7 +28,19 @@ v11.10.0..v11.11.0	MG605	public.channel_type	ask	U	new value S; as above
 v11.11.0..v12.0.0	MG201	public.channelmembers.autotranslation	fp-code	V	v11.11.0's channel_store.go lists the ChannelMembers columns it reads and writes, and AutoTranslation is not among them
 v11.11.0..v12.0.0	MG501	public.attributeview	true	R	000242 in the next release rebuilds it: servers on the last ESR read user attributes from it, and "every one of those reads fails" without it
 v11.11.0..v12.0.0	MG605	public.property_field_type	ask	U	new value graph; as above
-v12.0.0..v12.1.0	MG004	000230_add_creator_to_permission_level.up.sql	ask	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent
-v12.0.0..v12.1.0	MG004	000231_create_health_findings.up.sql	ask	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent
-v12.0.0..v12.1.0	MG004	000232_create_healthfindings_lastseenat_index.up.sql	ask	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent
+v12.0.0..v12.1.0	MG004	000230_add_creator_to_permission_level.up.sql	note	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent. Since migate reads which objects a late file touches, a note
+v12.0.0..v12.1.0	MG004	000231_create_health_findings.up.sql	note	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent. Since migate reads which objects a late file touches, a note
+v12.0.0..v12.1.0	MG004	000232_create_healthfindings_lastseenat_index.up.sql	note	V	000234, shipped first, recreates idx_posts_message_txt; 000230-000232 add an enum value and the healthfindings table and index: independent. Since migate reads which objects a late file touches, a note
 v12.0.0..v12.1.0	MG605	public.permission_level	ask	U	new value creator; as above
+v6.6.0..v6.7.0	MG414	public.posts	cost	V	a plain CREATE INDEX (idx_posts_create_at_id, 000080) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v6.6.0..v6.7.0	MG414	public.usergroups	cost	V	a plain CREATE INDEX (idx_usergroups_displayname, 000079) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v7.0.0..v7.1.0	MG414	public.reactions	cost	V	a plain CREATE INDEX (idx_reactions_channel_id, 000089) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v7.0.0..v7.1.0	MG414	public.sidebarcategories	cost	V	a plain CREATE INDEX (idx_sidebarcategories_userid_teamid, 000087) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v7.2.0..v7.3.0	MG414	public.teammembers	cost	V	a plain CREATE INDEX (idx_teammembers_createat, 000092) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v7.8.0..v7.9.0	MG414	public.posts	cost	V	a plain CREATE INDEX (idx_posts_original_id, 000102) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v7.10.0..v8.0.0	MG414	public.fileinfo	cost	V	a plain CREATE INDEX (idx_fileinfo_channel_id_create_at, 000106) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v11.2.0..v11.3.0	MG414	public.channelmembers	cost	V	a plain CREATE INDEX (idx_channelmembers_autotranslation_enabled, 000147) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v11.2.0..v11.3.0	MG414	public.channels	cost	V	a plain CREATE INDEX (idx_channels_autotranslation_enabled, 000147) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v11.2.0..v11.3.0	MG414	public.users	cost	V	a plain CREATE INDEX (idx_users_id_locale, 000147) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v11.4.0..v11.5.0	MG414	public.translations	cost	V	a plain CREATE INDEX (idx_translations_state, 000150) on a table every server already had; writes to it wait until the index is built, long on a large deployment
+v11.6.0..v11.7.0	MG414	public.accesscontrolpolicies	cost	V	a plain CREATE INDEX (unique idx_accesscontrolpolicies_name_type, 000159) on a table every server already had; writes to it wait until the index is built, long on a large deployment

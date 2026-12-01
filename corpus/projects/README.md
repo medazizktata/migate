@@ -65,25 +65,27 @@ project's own migration comment says so, **U** assumed.
 | fp-schema | the schema alone shows the older release is unaffected, so migate could tell: a bug to fix |
 | fp-code | breaking by the schema, judged harmless because the older code never did the affected thing; only the base version's tests or code could show it |
 | ask | a warning asking for a check migate cannot make |
-| cost | an operational cost rather than a break (an index dropped with nothing left to serve its queries) |
+| cost | an operational cost rather than a break (an index dropped with nothing left to serve its queries, writes held while an index builds) |
+| note | no longer an alarm: a later migate reports it as a note; the row keeps its verdict |
 
 ## Mattermost
 
 Team chat, Go, PostgreSQL; v6.4.0 to v12.1.0. Mattermost writes that its schema stays compatible with older servers
-back to the last ESR. On 53 pairs, 10 changed no migration, 29 were quiet and 14 raised 33 alarms:
+back to the last ESR. On 53 pairs, 10 changed no migration, 25 were quiet and 18 raised 38 alarms:
 
 | Class | Alarms | Detail |
 |---|---|---|
 | true | 3 | v9.8 still queried a table v9.9 dropped; v12.0 dropped a view the last ESR reads, and v12.1 put it back; v11.7 refuses a duplicate policy name v11.6 still saves |
 | fp-schema | 0 | the first run raised 8, all since fixed: these were found on this data, so this 0 is not a measure on unseen code |
 | fp-code | 11 | |
-| ask | 16 | 9 out-of-order files (backports to a release branch), 7 enum values added |
-| cost | 3 | on a table that is small, empty or of unknown size |
+| ask | 9 | 2 out-of-order files (backports to a release branch) whose neighbours migate cannot read whole, 7 enum values added |
+| cost | 15 | 3 indexes dropped, on a table that is small, empty or of unknown size; 12 plain `CREATE INDEX` on tables every server had (MG414), `posts` twice; Mattermost builds its later indexes `CONCURRENTLY` |
+| note | 7 | out-of-order files touching nothing the files run after them touch (MG004 as a note since migate reads that) |
 
-Only **true** is a confirmed verdict about the older release breaking. Of the 33 verdicts, 18 rest on the code or SQL
-(V), 7 on the project's own comments (R) and 8 are assumptions (U): 7 of the 16 **ask** alarms (what the old code does
+Only **true** is a confirmed verdict about the older release breaking. Of the 38 alarms, 23 rest on the code or SQL
+(V), 7 on the project's own comments (R) and 8 are assumptions (U): 7 of the 9 **ask** alarms (what the old code does
 with an enum value it never met) and the size of one table. So the run confirms 3 breaks; it does not show the other
-30 harmless.
+35 harmless.
 
 The run has no seed rows, no old-app `test` and no Squawk, so it measures the schema diff and the sandbox's storage
 check only, not migate's primary mixed-version test. Calibrated with `--plant`: a planted `DROP COLUMN` of a base
@@ -99,18 +101,20 @@ deltas after it, as Synapse does on a new database. It cannot apply the Python d
 v1.146 and v1.164) or the background updates Synapse runs later, mostly index builds: an alarm about an object those
 create would be the replay's, and none was.
 
-On 66 pairs, 29 changed no migration, 27 were quiet and 10 raised 15 alarms, all **ask**:
+On 66 pairs, 29 changed no migration, 35 were quiet and 2 raised 2 alarms, both **ask**:
 
 | Class | Alarms | Detail |
 |---|---|---|
 | true | 0 | |
 | fp-schema | 0 | |
 | fp-code | 0 | |
-| ask | 15 | 14 files added to a schema version earlier releases applied, sorting before files they ran (MG004); 1 queued background job deleted, which Synapse removed as not rollback-safe (MG105) |
-| cost | 0 | |
+| ask | 2 | 1 file added to a schema version earlier releases applied, referencing a table a file run after it changes (MG004); 1 queued background job deleted, which Synapse removed as not rollback-safe (MG105) |
+| cost | 0 | Synapse builds its indexes in background updates, not in its SQL files |
+| note | 13 | out-of-order files touching nothing the files run after them touch: the first classified run raised them as MG004 warnings |
 
 Each of the 14 out-of-order files touches no table or sequence the files applied after it touch (read from the SQL),
-so the order never mattered: the schema alone could tell, which MG004 does not yet use. Calibrated with `--plant` on
+so the order never mattered. migate now reads that for itself: 13 are notes, and the fourteenth stays a warning because
+it references a table a later file alters, which only a reading of both shows to be harmless. Calibrated with `--plant` on
 the last pair: a planted `DROP COLUMN` of `users.creation_ts` raises MG201, a planted `ADD COLUMN IF NOT EXISTS` of it
 stays quiet, and `/usr/bin/true` as the binary is reported as giving no output. A first run numbered files by their
 rank within one release; a file Synapse later added before others in its version shifted their numbers, and migate
