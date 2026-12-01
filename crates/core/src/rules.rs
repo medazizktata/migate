@@ -392,7 +392,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG813",
         name: "old-version-run-invalid",
-        description: "The base version's test run proves nothing: it fails on its own database, cannot start, rebuilt the database, or passes with the tables gone. Nothing was checked.",
+        description: "The base version's test run proves nothing: it fails on its own database, cannot start, rebuilt the database, or passes with the tables gone. The tests judged nothing; when they fail before the migrations nothing was checked, and after them the schema diff's findings still stand.",
         axes: "",
     },
     Rule {

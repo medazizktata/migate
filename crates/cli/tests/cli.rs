@@ -970,11 +970,17 @@ fn sandbox_refuses_a_test_command_that_never_uses_the_database() {
         &SANDBOX_TOML.replace("python3 old_app.py", "true"),
         "ALTER TABLE users DROP COLUMN legacy;",
     );
+    // The tests prove nothing, but the schema diff still found the dropped column: an error, so exit 2.
     let (code, out, err) = sandbox_check(&r, &[]);
-    assert_eq!(code, 3, "{out}{err}");
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(out.contains("MG201") && out.contains("legacy"), "{out}");
     assert!(
         err.contains("MG813") && err.contains("never used the migrated database"),
         "{err}"
+    );
+    assert!(
+        out.contains("could not check, so this is not a pass"),
+        "{out}"
     );
 }
 
@@ -1006,6 +1012,15 @@ fn sandbox_refuses_tests_that_rebuild_the_database() {
         err.contains("MG813") && err.contains("rebuilt the database"),
         "{err}"
     );
+    // The schema diff's error survives the tests that proved nothing.
+    let r = sandbox_repo(
+        &SANDBOX_TOML.replace("python3 old_app.py", test),
+        "ALTER TABLE users DROP COLUMN legacy;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(out.contains("MG201"), "{out}");
+    assert!(err.contains("rebuilt the database"), "{err}");
 }
 
 #[test]

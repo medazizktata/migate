@@ -34,13 +34,14 @@ const PASSED: [&str; 10] = [
 ];
 const PASSED_PREFIXES: [&str; 2] = ["LC_", "XDG_"];
 
-/// The findings, and which engine and version the throwaway database ran (`postgres 18.6`).
+/// The findings, which engine and version the throwaway database ran (`postgres 18.6`), and why the base version's
+/// tests proved nothing, when a calibration after the migrations failed.
 pub fn run(
     cfg: &Sandbox,
     migrator: &Migrator,
     root: &Path,
     base: &str,
-) -> Result<(Vec<Finding>, String), String> {
+) -> Result<(Vec<Finding>, String, Option<String>), String> {
     on_signals();
     let limit = match &cfg.timeout {
         Some(t) => crate::config::duration(t).map_err(|e| format!("[sandbox] timeout: {e}"))?,
@@ -340,7 +341,7 @@ pub fn run(
             ),
         ));
         let findings = finish(findings, &added, &marked_files, markers, bad_markers);
-        return Ok((findings, "not started: no migrations at base".into()));
+        return Ok((findings, "not started: no migrations at base".into(), None));
     }
 
     if let Some(rel) = &cfg.shared {
@@ -669,6 +670,8 @@ pub fn run(
             .flat_map(|(_, sql)| migate_core::emptied::dropped_by_name(sql))
             .collect::<Vec<_>>(),
     );
+    // Why the tests' pass proves nothing, when it does not; the schema findings stand either way.
+    let mut untested: Option<String> = None;
     match (&cfg.test, migrated) {
         (Some(test), true) => {
             let recorded = db.count_rows(history)?;
@@ -690,22 +693,22 @@ pub fn run(
                 // when its tables are gone.
                 let still = db.count_rows(history).unwrap_or(0);
                 if still < recorded {
-                    return Err(invalid(format!(
+                    untested = Some(format!(
                         "the migration history went from {recorded} rows to {still} during the tests: they rebuilt the \
                      database instead of using the migrated one"
-                    )));
-                }
-                // Rollback compatibility: rows the new version writes, read by the old one (CircleCI 2021).
-                if let Some(readback) = &cfg.readback {
-                    let rows = db.row_counts()?;
-                    eprintln!(
-                        "migate: writing rows with the head version's tests, then reading them with the base version"
-                    );
-                    kept.save("head-version-test", sh(&vars(test), &head_dir, &env)?)?;
-                    let wrote = db.row_counts()? != rows;
-                    let out = kept.save("readback", sh(&vars(readback), &base_dir, &env)?)?;
-                    if !out.status.success() {
-                        findings.push(Finding::new(
+                    ));
+                } else {
+                    // Rollback compatibility: rows the new version writes, read by the old one (CircleCI 2021).
+                    if let Some(readback) = &cfg.readback {
+                        let rows = db.row_counts()?;
+                        eprintln!(
+                            "migate: writing rows with the head version's tests, then reading them with the base version"
+                        );
+                        kept.save("head-version-test", sh(&vars(test), &head_dir, &env)?)?;
+                        let wrote = db.row_counts()? != rows;
+                        let out = kept.save("readback", sh(&vars(readback), &base_dir, &env)?)?;
+                        if !out.status.success() {
+                            findings.push(Finding::new(
                             "MG812",
                             Severity::Error,
                             "readback",
@@ -715,8 +718,8 @@ pub fn run(
                                 tail(&out)
                             ),
                         ));
-                    } else if !wrote {
-                        findings.push(Finding::new(
+                        } else if !wrote {
+                            findings.push(Finding::new(
                             "MG812",
                             Severity::Note,
                             "readback",
@@ -724,21 +727,24 @@ pub fn run(
                              its own rows writes none)"
                                 .to_string(),
                         ));
+                        }
                     }
-                }
-                db.drop_all_but(history)?;
-                eprintln!("migate: checking the tests notice a database with its tables dropped");
-                if kept
-                    .save("canary-test", sh(&vars(test), &base_dir, &env)?)?
-                    .status
-                    .success()
-                {
-                    return Err(invalid(
+                    db.drop_all_but(history)?;
+                    eprintln!(
+                        "migate: checking the tests notice a database with its tables dropped"
+                    );
+                    if kept
+                        .save("canary-test", sh(&vars(test), &base_dir, &env)?)?
+                        .status
+                        .success()
+                    {
+                        untested = Some(
                     "the base version's tests still pass with every table but the migration history dropped, so they \
                      never used the migrated database (a stub command, or a framework that makes its own test \
                      database)"
                         .into(),
-                ));
+                );
+                    }
                 }
             }
         }
@@ -756,7 +762,10 @@ pub fn run(
         before.engine(),
         before.engine_version().unwrap_or("(version unknown)")
     );
-    Ok((findings, engine))
+    let untested = untested.map(|why| {
+        format!("MG813 old-version-run-invalid: {why}. The schema findings stand; the tests judged nothing")
+    });
+    Ok((findings, engine, untested))
 }
 
 /// The findings placed at the migration that names their object, with every marker applied: a project's own marker

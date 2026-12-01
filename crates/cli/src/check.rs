@@ -251,9 +251,10 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
     if let Some(cfg) = &s.sandbox {
         // A sandbox that cannot check must not hide what the ledger and the order rules found without it.
         match crate::sandbox::run(cfg, &s.migrator, &s.root, &s.base) {
-            Ok((found, engine)) => {
+            Ok((found, engine, untested)) => {
                 findings.extend(found);
                 sandbox = Some(engine);
+                not_checked = untested;
             }
             Err(e) => not_checked = Some(e),
         }
