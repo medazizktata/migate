@@ -225,6 +225,61 @@ fn linear(policy: Policy, model: OrderModel, repo: &[Migration], applied: &[Ran]
     again.chain(pending).collect()
 }
 
+/// An MG004 warning about a pending migration becomes a note when, run late, it changes nothing the migrations
+/// production ran after it built on: it touches no object they touch (`objects`: each SQL migration's, by id, from
+/// [`crate::emptied::objects`]). It stays a warning when its own objects or a later one's are unknown (not SQL, or SQL
+/// migate cannot read whole), and when production ran a later version the repository no longer holds. An error, where
+/// the migrator skips the file or the team forbids it, is left as it is.
+pub fn independent(
+    findings: &mut [Finding],
+    policy: Policy,
+    repo: &[Migration],
+    applied: &[Ran],
+    objects: &BTreeMap<String, BTreeSet<String>>,
+) {
+    let model = policy.model;
+    let ran_ids: BTreeSet<&str> = applied.iter().filter_map(|r| r.id.as_deref()).collect();
+    let ran_versions: BTreeSet<&str> = applied.iter().map(|r| r.version.as_str()).collect();
+    for f in findings
+        .iter_mut()
+        .filter(|f| f.rule == "MG004" && f.severity == Severity::Warning)
+    {
+        let Some(m) = repo.iter().find(|m| m.id == f.object) else {
+            continue;
+        };
+        let after = |version: &str| compare(model, version, &m.version) == Ordering::Greater;
+        let later: Vec<&Migration> = repo
+            .iter()
+            .filter(|r| after(&r.version))
+            .filter(|r| {
+                ran_ids.contains(r.id.as_str()) || ran_versions.contains(r.version.as_str())
+            })
+            .collect();
+        let held: BTreeSet<&str> = later.iter().map(|r| r.version.as_str()).collect();
+        let unknown_ran = applied
+            .iter()
+            .any(|r| after(&r.version) && !held.contains(r.version.as_str()));
+        let (Some(own), false) = (objects.get(&m.id), unknown_ran) else {
+            continue;
+        };
+        let Some(theirs) = later
+            .iter()
+            .map(|r| objects.get(&r.id))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        if theirs.iter().all(|t| t.is_disjoint(own)) {
+            f.severity = Severity::Note;
+            f.message.push_str(&format!(
+                ". It touches nothing the {} migration(s) production ran after it touch, so run late it meets what it \
+                 would have met in order",
+                later.len()
+            ));
+        }
+    }
+}
+
 fn graph(repo: &[Migration]) -> Vec<Finding> {
     let mut findings = Vec::new();
     let keys: BTreeSet<String> = repo.iter().map(Migration::key).collect();
@@ -310,6 +365,68 @@ mod tests {
         silent_skip: false,
         duplicate_versions: OutOfOrder::Block,
     };
+
+    #[test]
+    fn a_late_migration_touching_nothing_run_after_it_is_a_note() {
+        // 0002 merged late: production ran 0001 and 0003 before it.
+        let repo = lin(&["20260101_a", "20260102_b", "20260103_c"]);
+        let applied = ran(&["20260101_a", "20260103_c"]);
+        let objects = |b: &[&str], c: &[&str]| {
+            let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+            BTreeMap::from([
+                ("20260101_a".to_string(), set(&["users"])),
+                ("20260102_b".to_string(), set(b)),
+                ("20260103_c".to_string(), set(c)),
+            ])
+        };
+        let judged =
+            |policy: Policy, objects: &BTreeMap<String, BTreeSet<String>>, applied: &[Ran]| {
+                let mut f = check(policy, &repo, applied);
+                independent(&mut f, policy, &repo, applied, objects);
+                f
+            };
+        let f = judged(WARN, &objects(&["posts"], &["users"]), &applied);
+        assert_eq!(rules(&f), [("MG004", Severity::Note)]);
+        assert!(
+            f[0].message.contains("touches nothing the 1 migration(s)"),
+            "{}",
+            f[0].message
+        );
+        // Not one object in common, or not known: a warning, as before.
+        for o in [
+            objects(&["posts"], &["posts"]),
+            {
+                let mut o = objects(&["posts"], &["users"]);
+                o.remove("20260103_c");
+                o
+            },
+            {
+                let mut o = objects(&["posts"], &["users"]);
+                o.remove("20260102_b");
+                o
+            },
+        ] {
+            assert_eq!(
+                rules(&judged(WARN, &o, &applied)),
+                [("MG004", Severity::Warning)]
+            );
+        }
+        // Production ran a later version the repository no longer holds: what it touched is unknown.
+        let gone = ran(&["20260101_a", "20260103_c", "20260104_d"]);
+        assert_eq!(
+            rules(&judged(WARN, &objects(&["posts"], &["users"]), &gone)),
+            [("MG004", Severity::Warning)]
+        );
+        // A migrator that skips it forever, or a team that forbids it: still an error.
+        let blocked = Policy {
+            out_of_order: OutOfOrder::Block,
+            ..WARN
+        };
+        assert_eq!(
+            rules(&judged(blocked, &objects(&["posts"], &["users"]), &applied)),
+            [("MG004", Severity::Error)]
+        );
+    }
 
     #[test]
     fn in_order_pending_migrations_pass_every_model() {

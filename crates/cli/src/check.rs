@@ -246,6 +246,23 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
         &project.migrations,
         &applied,
     ));
+    // What each SQL migration touches, so one out of order that touches nothing run after it is a note.
+    let objects = project
+        .files
+        .iter()
+        .filter(|f| f.path.ends_with(".sql"))
+        .filter_map(|f| {
+            let sql = std::fs::read_to_string(s.root.join(&f.path)).ok()?;
+            Some((f.id.clone(), migate_core::emptied::objects(&sql)?))
+        })
+        .collect();
+    order::independent(
+        &mut findings,
+        s.migrator.policy(),
+        &project.migrations,
+        &applied,
+        &objects,
+    );
 
     let (mut sandbox, mut not_checked) = (None, None);
     if let Some(cfg) = &s.sandbox {

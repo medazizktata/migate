@@ -50,7 +50,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG004",
         name: "migration-out-of-order",
-        description: "A pending migration sorts before the last one production ran. Depending on the migration tool it runs out of order or is silently skipped forever.",
+        description: "A pending migration sorts before the last one production ran. Depending on the migration tool it runs out of order or is silently skipped forever. Where the tool runs it anyway, a SQL migration that touches no table, index, sequence or view the migrations production ran after it touch is a note: run late, it meets what it would have met in order.",
         axes: "",
     },
     Rule {

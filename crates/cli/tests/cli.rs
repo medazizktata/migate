@@ -1770,7 +1770,8 @@ fn an_old_branch_migration_is_flagged_before_any_ledger_exists() {
     r.write("migrations/0003_c.sql", "CREATE TABLE c (id INTEGER);");
     r.commit("base");
     r.git(&["checkout", "-q", "-b", "pr"]);
-    r.write("migrations/0002_b.sql", "CREATE TABLE b (id INTEGER);");
+    // It touches table c, which 0003, run before it, created.
+    r.write("migrations/0002_b.sql", "CREATE INDEX c_id ON c (id);");
     r.commit("late branch");
     let (code, out, err) = r.check("wrangler-d1");
     assert_eq!(code, 0, "Wrangler warns: {out}{err}");
@@ -1778,6 +1779,24 @@ fn an_old_branch_migration_is_flagged_before_any_ledger_exists() {
         out.contains("warning MG004") && out.contains("0002_b.sql"),
         "{out}"
     );
+    // A late migration touching nothing the ones run after it touch: run late, it meets what it would have in order.
+    r.write("migrations/0002_b.sql", "CREATE TABLE b (id INTEGER);");
+    r.commit("late branch, its own table");
+    let (code, out, err) = r.check("wrangler-d1");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("note    MG004  0002_b.sql")
+            && out.contains("touches nothing the 1 migration(s) production ran after it touch"),
+        "{out}"
+    );
+    // Not SQL migate can read whole: a warning, as before.
+    r.write(
+        "migrations/0002_b.sql",
+        "CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;",
+    );
+    r.commit("late branch, a function");
+    let (_, out, _) = r.check("wrangler-d1");
+    assert!(out.contains("warning MG004"), "{out}");
     r.git(&["checkout", "-q", "main"]);
     r.git(&["checkout", "-q", "-b", "pr2"]);
     r.write("migrations/0004_d.sql", "CREATE TABLE d (id INTEGER);");
@@ -3388,7 +3407,7 @@ done
     assert!(out.contains("MG201") && out.contains("MG810"), "{out}");
 }
 
-/// Base 0001 and 0003; the change adds 0002, which sorts before the last one: MG004.
+/// Base 0001 and 0003; the change adds 0002, which sorts before the last one and touches 0003's table: MG004.
 fn late_migration_repo(config: &str) -> Repo {
     let r = Repo::new();
     r.write("migate.toml", config);
@@ -3399,7 +3418,8 @@ fn late_migration_repo(config: &str) -> Repo {
     r.write("migrations/0003_c.sql", "CREATE TABLE c (id INTEGER);");
     r.commit("base");
     r.git(&["checkout", "-q", "-b", "pr"]);
-    r.write("migrations/0002_b.sql", "CREATE TABLE b (id INTEGER);");
+    // On table c, which 0003 created: run late, it touches what a later migration touched, so MG004 stays a warning.
+    r.write("migrations/0002_b.sql", "CREATE INDEX c_id ON c (id);");
     r.commit("late");
     r
 }

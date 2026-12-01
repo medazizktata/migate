@@ -2,6 +2,8 @@
 //! from the migration's text, so the loss is seen even when the sandbox's database holds no rows in that table: MG105
 //! counts rows, and an empty table loses none.
 
+use std::collections::BTreeSet;
+
 use crate::schema::{Kind, Snapshot};
 use crate::{Finding, Severity};
 
@@ -283,6 +285,108 @@ pub(crate) fn statements(tokens: &[(u32, Tok)]) -> Vec<Vec<(u32, Tok, usize)>> {
     out
 }
 
+/// The tables, indexes, sequences, views, types and triggers `sql` names, lower case and without the default schema;
+/// `None` when it holds something migate cannot read whole: a function or procedure (its body is text, and a change
+/// to one may matter to anything), or a statement it does not know (`DO`, `CALL`). Generous: a name it cannot place counts, so two files share an object at worst
+/// more often than they do.
+pub fn objects(sql: &str) -> Option<BTreeSet<String>> {
+    // Words after which a name is an object.
+    const BEFORE: [&str; 17] = [
+        "TABLE",
+        "INTO",
+        "FROM",
+        "JOIN",
+        "REFERENCES",
+        "SEQUENCE",
+        "VIEW",
+        "INDEX",
+        "TRIGGER",
+        "ON",
+        "EXISTS",
+        "ONLY",
+        "CONCURRENTLY",
+        "TYPE",
+        "TRUNCATE",
+        "FUNCTION",
+        "PROCEDURE",
+    ];
+    // Words that are no object's name where one could follow.
+    const NOT_NAMES: [&str; 18] = [
+        "IF",
+        "NOT",
+        "EXISTS",
+        "ONLY",
+        "CONCURRENTLY",
+        "DELETE",
+        "UPDATE",
+        "CONFLICT",
+        "CASCADE",
+        "RESTRICT",
+        "COLUMN",
+        "CONSTRAINT",
+        "TABLE",
+        "INDEX",
+        "SEQUENCE",
+        "VIEW",
+        "LATERAL",
+        "SELECT",
+    ];
+    const KNOWN: [&str; 21] = [
+        "CREATE", "ALTER", "DROP", "INSERT", "UPDATE", "DELETE", "COMMENT", "SELECT", "TRUNCATE",
+        "BEGIN", "COMMIT", "START", "END", "SET", "RESET", "GRANT", "REVOKE", "ANALYZE", "VACUUM",
+        "REINDEX", "WITH",
+    ];
+    let mut out = BTreeSet::new();
+    for statement in statements(&lex_with(sql, false)) {
+        let words: Vec<&Tok> = statement.iter().map(|(_, t, _)| t).collect();
+        // A routine's body is text; a trigger only names the routine it runs (EXECUTE FUNCTION f), which counts.
+        let routine = (0..words.len()).any(|i| {
+            (words[i].is("FUNCTION") || words[i].is("PROCEDURE"))
+                && (i == 0 || !words[i - 1].is("EXECUTE"))
+        });
+        if routine
+            || !words[0]
+                .name()
+                .is_some_and(|w| KNOWN.iter().any(|k| w.eq_ignore_ascii_case(k)))
+        {
+            return None;
+        }
+        for i in 0..words.len() {
+            let after = i == 0 && words[0].is("UPDATE")
+                || BEFORE.iter().any(|k| words[i].is(k))
+                || words[i].is("COLUMN") && i > 0 && words[i - 1].is("ON");
+            let Some((name, _)) = after.then(|| name_at(&words, i + 1)).flatten() else {
+                continue;
+            };
+            if NOT_NAMES.iter().any(|k| name.eq_ignore_ascii_case(k)) {
+                continue;
+            }
+            // `COMMENT ON COLUMN t.c` names the table; elsewhere a dotted name is schema and object.
+            let name = if words[i].is("COLUMN") {
+                name.rsplit_once('.')
+                    .map_or(name.as_str(), |(t, _)| t)
+                    .to_string()
+            } else {
+                name
+            };
+            out.insert(plain(&name));
+        }
+    }
+    // Strings are not tokens: a sequence or relation named in one (nextval('s'), 'name'::regclass) is read off the text.
+    let lower = sql.to_lowercase();
+    for call in ["nextval('", "setval('", "currval('"] {
+        for (at, _) in lower.match_indices(call) {
+            let rest = &lower[at + call.len()..];
+            out.insert(plain(&rest[..rest.find('\'').unwrap_or(rest.len())]));
+        }
+    }
+    for (at, _) in lower.match_indices("'::regclass") {
+        let start = lower[..at].rfind('\'').map_or(at, |s| s + 1);
+        out.insert(plain(&lower[start..at]));
+    }
+    Some(out)
+}
+
 /// Words, quoted names and punctuation with their line; comments, strings and dollar-quoted text are dropped.
 pub(crate) fn lex(sql: &str) -> Vec<(u32, Tok)> {
     lex_with(sql, false)
@@ -463,9 +567,56 @@ pub fn replaced_all(added: &[(String, String)], before: &Snapshot) -> Vec<Findin
 #[cfg(test)]
 mod tests {
     use super::{
-        deleted_all, dropped_by_name, emptied_tables, overwritten, replaced_all, sets_time_zone,
+        deleted_all, dropped_by_name, emptied_tables, objects, overwritten, replaced_all,
+        sets_time_zone,
     };
     use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily};
+
+    #[test]
+    fn the_objects_a_migration_names_or_none_when_it_cannot_be_read_whole() {
+        let names = |sql: &str| objects(sql).map(|o| o.into_iter().collect::<Vec<_>>());
+        assert_eq!(
+            names(
+                "CREATE TABLE IF NOT EXISTS public.posts (id int, user_id int REFERENCES users(id) ON DELETE CASCADE);\n\
+                 CREATE UNIQUE INDEX CONCURRENTLY posts_user ON posts (user_id);\n\
+                 ALTER TABLE ONLY \"Events\" ADD COLUMN at bigint;\n\
+                 COMMENT ON COLUMN threads.latest IS 'x';\n\
+                 SELECT nextval('posts_seq'); UPDATE rooms SET a = 1; INSERT INTO log (a) VALUES (1)\n\
+                 ON CONFLICT DO NOTHING; DELETE FROM old WHERE a; DROP TABLE IF EXISTS gone;"
+            ),
+            Some(
+                [
+                    "events",
+                    "gone",
+                    "log",
+                    "old",
+                    "posts",
+                    "posts_seq",
+                    "posts_user",
+                    "rooms",
+                    "threads",
+                    "users"
+                ]
+                .map(String::from)
+                .to_vec()
+            )
+        );
+        assert_eq!(
+            names(
+                "CREATE TRIGGER t_audit AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION audit();"
+            ),
+            Some(["audit", "t_audit", "users"].map(String::from).to_vec())
+        );
+        // A body is text it does not read, and a statement it does not know may touch anything.
+        for sql in [
+            "CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;",
+            "DO $$ BEGIN EXECUTE 'DROP TABLE users'; END $$;",
+            "CALL cleanup();",
+            "DROP FUNCTION IF EXISTS f();",
+        ] {
+            assert_eq!(objects(sql), None, "{sql}");
+        }
+    }
 
     fn found(sql: &str) -> Vec<(u32, String)> {
         emptied_tables(sql)
