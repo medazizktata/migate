@@ -309,7 +309,12 @@ fn found_any(project: &project::Project, s: &Settings) -> Result<(), String> {
 /// `migate history`: production's history against the repository and the ledger (MG010-MG012), at release.
 pub fn history(args: &HistoryArgs) -> Outcome {
     match settings(&args.common, None).and_then(|s| run_history(args, &s).map(|r| (s, r))) {
-        Ok((s, (findings, files, applied))) => {
+        Ok((s, (mut findings, files, applied))) => {
+            // Each line the history command printed is a migration id to migate, a connection banner included.
+            for f in &mut findings {
+                f.object = redact(&f.object);
+                f.message = redact(&f.message);
+            }
             let cx = Context {
                 migrator: &s.migrator.id,
                 base: "production",

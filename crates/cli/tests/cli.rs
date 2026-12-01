@@ -635,7 +635,31 @@ fn an_empty_or_failing_history_cannot_pass_and_never_prints_credentials() {
     assert!(
         err.contains("postgres://***@db.example.invalid:5432/prod") && !err.contains("s3cret"),
         "{err}"
-    );
+    ); // A command that prints its connection string to stdout: the line is read as a migration, unknown to the repo.
+    let chatty = "echo 'connected to postgres://admin:s3cret@db.example.invalid/prod'; printf '20260101000000\\n20260102000000\\n'";
+    for format in ["text", "json", "sarif"] {
+        let out = r.migate(&[
+            "history",
+            "--migrator",
+            "rails",
+            "--format",
+            format,
+            "--history-command",
+            chatty,
+        ]);
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.code(), Some(2), "{all}");
+        assert!(
+            all.contains("MG010")
+                && all.contains("postgres://***@db.example.invalid")
+                && !all.contains("s3cret"),
+            "{format}: {all}"
+        );
+    }
 }
 
 #[test]
