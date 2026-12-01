@@ -27,3 +27,6 @@ env = {}
 # The schema is the reference: a field named like the column, or mapped to it.
 files = ["**/*.prisma"]
 patterns = ['^\s*{column}\s', '^\s*{field}\s', '@map\("{column}"\)']
+# Only in the table's own model (a model named like it, or mapped to it with @@map): models are blocks of one file.
+block = '^\s*(?:model|view)\s+\w+\s*\{'
+block_of_table = ['^\s*(?:model|view)\s+{table}\s*\{', '@@map\("{table}"\)']

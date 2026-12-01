@@ -234,6 +234,12 @@ struct ReferencesDef {
     /// Count a file only if it also names the table: for schema code that declares a table and its columns together.
     #[serde(default)]
     with_table: bool,
+    /// Count a line only inside a block (from a line this regex matches to the next line opening with `}`) that is
+    /// the table's, by one of `block_of_table`: for a schema file declaring many tables, each in its own block.
+    block: Option<String>,
+    /// Patterns, filled as `patterns` are, that one of a table's blocks matches (its name, a mapping to the table).
+    #[serde(default)]
+    block_of_table: Vec<String>,
     /// Count a line only if the table's name is within this many lines of it: for raw SQL, where a column's name
     /// alone is too common and one large file names many tables.
     table_within: Option<usize>,
@@ -507,12 +513,16 @@ impl Migrator {
                 )
                 .replace("{table}", &regex::escape(table))
         };
-        let Ok(patterns) = def
-            .patterns
-            .iter()
-            .map(|p| Regex::new(&fill(p)))
-            .collect::<Result<Vec<_>, _>>()
-        else {
+        let compile = |ps: &[String]| {
+            ps.iter()
+                .map(|p| Regex::new(&fill(p)))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let (Ok(patterns), Ok(of_table), Ok(block)) = (
+            compile(&def.patterns),
+            compile(&def.block_of_table),
+            def.block.as_deref().map(Regex::new).transpose(),
+        ) else {
             return ColumnUse::Unknown;
         };
         let names_table = Regex::new(&format!(
@@ -552,13 +562,35 @@ impl Migrator {
                 continue;
             }
             let lines: Vec<&str> = text.lines().collect();
+            let in_table = block.as_ref().map(|start| {
+                let mut inside = vec![false; lines.len()];
+                let mut n = 0;
+                while n < lines.len() {
+                    if !start.is_match(lines[n]) {
+                        n += 1;
+                        continue;
+                    }
+                    let end = (n + 1..lines.len())
+                        .find(|&e| lines[e].trim_start().starts_with('}'))
+                        .unwrap_or(lines.len() - 1);
+                    let body = lines[n..=end].join("\n");
+                    if of_table.iter().any(|p| p.is_match(&body)) {
+                        inside[n..=end].fill(true);
+                    }
+                    n = end + 1;
+                }
+                inside
+            });
             for (n, line) in lines.iter().enumerate() {
                 let near = |w: usize| {
                     lines[n.saturating_sub(w)..(n + w + 1).min(lines.len())]
                         .iter()
                         .any(|l| names_table.is_match(l))
                 };
-                if patterns.iter().any(|p| p.is_match(line)) && def.table_within.is_none_or(near) {
+                if patterns.iter().any(|p| p.is_match(line))
+                    && def.table_within.is_none_or(near)
+                    && in_table.as_ref().is_none_or(|inside| inside[n])
+                {
                     hits.push((path.clone(), u32::try_from(n + 1).unwrap_or(u32::MAX)));
                 }
             }
@@ -1059,6 +1091,22 @@ mod tests {
                 "stock_count"
             ),
             ColumnUse::NotUsed
+        );
+        // Only the table's own model counts: by its name, or mapped to the table; another model's field never does.
+        let two =
+            "model User {\n  id Int @id\n}\n\nmodel Post {\n  id Int @id\n  nickname String\n}\n";
+        assert_eq!(
+            used("prisma", &[(schema, two)], "User", "nickname"),
+            ColumnUse::NotUsed
+        );
+        assert_eq!(
+            used("prisma", &[(schema, two)], "Post", "nickname"),
+            at(schema, 7)
+        );
+        let mapped = "model Account {\n  nickname String\n  @@map(\"users\")\n}\n";
+        assert_eq!(
+            used("prisma", &[(schema, mapped)], "users", "nickname"),
+            at(schema, 2)
         );
         // Django: a field, a foreign key's field (no _id), or db_column.
         let models = "shop/models.py";
