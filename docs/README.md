@@ -11,6 +11,8 @@ done, reference to look something up, explanation to understand why, and records
   record and markers.
 - [Checking production's history at release](guides/release-history.md): `migate history`.
 - [Releasing migate](releasing.md), and [the self-hosted CI runner](ci-runner.md).
+- [Working on migate](agent-guide.md): for contributors and coding agents; the working loop, recipes, verification
+  traps and when to ask the owner. The rules themselves are in [`AGENTS.md`](../AGENTS.md).
 
 ## Reference
 
