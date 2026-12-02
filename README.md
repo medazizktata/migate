@@ -7,9 +7,11 @@ new migrations, so a migration that would break the running app is stopped befor
 from changing after production ran it, from running out of order or being silently skipped, and from disagreeing with
 production's own history.
 
-Offline means migate itself needs no network and sends nothing anywhere; the commands you give it run as they would
-on your machine, so an install in `setup` still downloads what your lockfile names, and a framework's telemetry still
-reports home (Payload's does on every `payload migrate`, unless its config sets `telemetry: false`).
+Offline means migate itself needs no network and sends nothing anywhere; the commands you give it keep your machine's
+network, so an install in `setup` still downloads what your lockfile names, and a framework's telemetry still reports
+home (Payload's does on every `payload migrate`, unless its config sets `telemetry: false`). They do not keep your
+shell's variables: only the system's (`PATH`, `HOME`, locale) and language managers' pass, plus those `pass_env`
+names, since an inherited connection URL could point at production.
 
 **Status: early.** The first release, 0.1.0, was published on GitHub on 2026-11-25 ([`CHANGELOG.md`](CHANGELOG.md)).
 It works on SQLite projects (Cloudflare D1's local mode included) and on PostgreSQL projects, with a throwaway local

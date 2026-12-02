@@ -16,6 +16,8 @@ base = "origin/main"
 
 [sandbox]
 env = { DATABASE_URL = "file:{db}" }   # the variable your project reads; {db} is the throwaway database's path
+pass_env = ["NODE_OPTIONS"]            # optional: your shell's variables to pass on; the rest are cleared, except
+                                       # the system's (PATH, HOME, locale) and language managers' (tools.toml)
 setup = "pnpm install --frozen-lockfile"   # run in each checkout first
 seed = "pnpm run seed"                 # optional: rows, so a migration that loses rows or values is caught
 test = "pnpm test"                     # the base version's tests: run on base's own database, at head, and on an
