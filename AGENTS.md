@@ -73,6 +73,8 @@ Each rule links to its reason and procedure in the guide.
 14. Do not delete files through the shell (`rm`, `git clean`). Undo an edit with `git checkout -- <file>`.
 15. Do not commit a real address, credential, database file or private name. `scripts/check-sensitive.sh` refuses
     them at commit and at push; do not skip it.
+16. Do not print a credential. Output that can carry a connection URL or a command's own output goes through the
+    redaction, with a test that asserts the secret is absent from text, JSON and SARIF.
 
 ## Done means
 
@@ -104,6 +106,12 @@ and each run removes what dead runs left.
 
 Not tested: that another user's folders are left alone.
 ```
+
+## Changing these rules
+
+Add a rule only when it is not obvious from the code, has gone wrong here before, and can be checked. Prefer a hook,
+a test or a lint to a sentence: what a script enforces is not forgotten. Propose the change to the owner; do not edit
+this file as a side effect of other work.
 
 ## Ask the owner
 

@@ -66,8 +66,10 @@ wins [5].*
    `git checkout -- <file>`, `touch` it, rebuild. If no test fails, you have found a gap: add the test first.
    *Why: at Google, mutants were coupled with 70% of high-priority bugs in code that tests already covered [13];
    the audit disabled the Rails path of MG212 and the whole suite stayed green.*
-5. **Run everything:** `bash scripts/check.sh`. It must exit 0 with nothing `FAILED` or `MISSING`. A PostgreSQL test
-   that times out on a busy machine is rerun alone before you blame or excuse the change.
+5. **Run everything:** `bash scripts/check.sh`. It must exit 0 with nothing `FAILED` or `MISSING`. A failure is
+   yours until the same test fails on the unchanged tree: a PostgreSQL test that times out on a busy machine is
+   rerun alone, on both, before you blame or excuse the change. *Why: mature projects tell agents never to assume a
+   failure was there already [19].*
 6. **Commit** by the rule in `AGENTS.md`: one logical change, a `Tested:` line that is true of this commit.
 
 ## Recipes
@@ -208,6 +210,9 @@ of commands or needs what you already know.
   names and `example.invalid` addresses.
 - **Standalone naming.** Nothing in a file or a commit message names or describes the owner's other projects.
   Evidence from one is written generically.
+- **No credential in any output.** A connection URL can reach a finding, an error, JSON or SARIF. The audit found a
+  password in a URL's query string printed in all three. A change near such output adds a test that the secret is
+  absent. *Why: a database project in the survey requires exactly that test [19].*
 - **The sandbox runs the project's own commands.** A test fixture's command writes only inside its temporary
   folder; a hostile-input test aims at a canary inside that folder, never at a real path.
 
@@ -259,3 +264,9 @@ Measured (a study with numbers), policy (a project documents that it does this),
 16. Rust, platform support tiers: <https://raw.githubusercontent.com/rust-lang/rust/master/src/doc/rustc/src/platform-support.md>. Policy.
 17. PostgreSQL, supported platforms: <https://www.postgresql.org/docs/current/supported-platforms.html>. Policy.
 18. Diátaxis, reference: <https://diataxis.fr/reference/>. Guidance.
+19. A survey of 74 well-known repositories on 2026-12-02 (46 database tools, 28 Rust CLIs and infrastructure
+    projects): 42 have an agent instruction file, 38 of them substantive; 30 give exact commands, 26 a "before you
+    finish" list, 34 point to longer documents; 5 require a test first seen failing. Counted by one reader, on famous
+    projects only. Examples cited here: <https://raw.githubusercontent.com/astral-sh/uv/HEAD/AGENTS.md>,
+    <https://raw.githubusercontent.com/pingcap/tidb/HEAD/AGENTS.md>,
+    <https://raw.githubusercontent.com/zed-industries/zed/HEAD/AGENTS.md>. Policy.
