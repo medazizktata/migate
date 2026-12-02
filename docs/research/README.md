@@ -132,8 +132,8 @@ its users are not on Node, the user's migrate command runs as a separate process
 
 **Taken by the owner (2026-11-19), after a blind review (`blind-review.md`):**
 - **Independent and pluggable into any system.** No vendor is a dependency of the core.
-- **The general solution first.** A feature dedicated to one vendor comes only once the core works for most databases, as a fork or an
-  optional adapter.
+- **The general solution first.** A feature dedicated to one vendor comes only once the core works for most
+  databases, as a fork or an optional adapter.
 - **The primary check is a mixed-version test:** migrate a throwaway database to the new head, then run every live
   version's tests (or at least load its models and run its queries) against it. The schema diff is the fast first pass,
   the fallback where a team has no tests, and the source of the PR comment. A rehearsal on a production copy is the main
