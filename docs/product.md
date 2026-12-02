@@ -121,15 +121,16 @@ Each step is useful on its own; none requires the next.
 
 **The main check does not touch production data.** The old app's tests run against a throwaway database built from your
 migrations, empty or filled by your tests' own fixtures. A 5 TB production database and a 5 MB one give the same
-throwaway schema; only a very large schema or a long migration history makes that step slower. The reverse direction
-(the new app on the old schema, when code ships before its migration) and the rollback check run the same way.
+throwaway schema; only a very large schema or a long migration history makes that step slower. The rollback check
+(`readback`) runs the same way; the reverse direction (the new app on the old schema, when code ships before its
+migration) is planned.
 
 Size matters in three places, and migate handles each without copying production:
 
 | Question | Why size matters | What migate does |
 |---|---|---|
 | Will the migration fail on existing rows (NOT NULL on a column with NULLs, UNIQUE with duplicates)? | Counting violations means scanning big tables | Bounded, time-limited, read-only queries at release; statistics before scans (Postgres keeps a NULL fraction per column), sampling, or a read replica. A timeout reports "not checked", never "fine". |
-| Will it lock the table or run for hours? | Locks and rewrites grow with table size | The catalog's row estimate (no scan) turns a risky change on a big table from a warning into an error; migrations must set a lock timeout; lock findings from Squawk are imported. Running big changes online is the job of tools like gh-ost, pt-online-schema-change or pgroll. |
+| Will it lock the table or run for hours? | Locks and rewrites grow with table size | Migrations must set a lock timeout (MG411, PostgreSQL); lock findings from Squawk are imported. Planned: the catalog's row estimate (no scan) turning a risky change on a big table from a warning into an error. Running big changes online is the job of tools like gh-ost, pt-online-schema-change or pgroll. |
 | Will it lose or corrupt data (backfills, table rebuilds)? | A full copy for a rehearsal is impractical at terabytes | The rehearsal stays optional and uses a copy-on-write clone (a Neon branch, an Aurora clone, a filesystem snapshot) or a sampled subset. Without one, data-changing statements are to be flagged for human review (planned). Built today: row counts before and after the migrations on the throwaway database, holding what a `seed` command wrote (the old tests run on a copy that is put back), catch rows a migration deletes and values it blanks without deleting a row (a cascade-deleting table rebuild, an
 `ON DELETE SET NULL` cascade and an `UPDATE ... = NULL` included). |
 
@@ -158,11 +159,11 @@ planned before large-database support is claimed.
 
 - **Not a migration tool:** it never writes migrations or changes how yours run.
 - **Not a lock linter:** most migration incidents are locks and timeouts on large tables. migate checks that migrations
-  set a lock timeout (Postgres, MySQL), uses production row estimates, and imports findings from Squawk rather than
-  re-implementing them. It does not promise zero-lock migrations.
+  set a lock timeout (PostgreSQL today, MySQL with its engine) and imports findings from Squawk rather than
+  re-implementing them; using production row estimates is planned. It does not promise zero-lock migrations.
 - **Not a zero-downtime executor:** tools like pgroll perform expand/contract for you; migate checks that you did it.
-- **Not a backup or rollback tool:** at release it prints the restore point and the exact restore command; it does not
-  restore for you.
+- **Not a backup or rollback tool:** printing the restore point and the exact restore command at release is planned;
+  it never restores for you.
 - **Not for schemaless stores:** MongoDB gets the migration record and history checks only.
 
 ## What makes it a better wheel
