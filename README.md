@@ -4,8 +4,9 @@ A free, offline release gate for database migrations, built to work with any mig
 Today it runs eight migration tools (Drizzle, Prisma, Payload, Rails, Django, Supabase, dbmate, Wrangler D1) on SQLite
 and PostgreSQL. Its primary check runs the version of your app that is still live against the database after your
 new migrations, so a migration that would break the running app is stopped before it ships. It also stops a migration
-from changing after production ran it, from running out of order or being silently skipped, and from disagreeing with
-production's own history.
+from changing after production ran it, from being silently skipped, and from disagreeing with production's own
+history. A migration that runs out of order is an error where the tool would skip it or where `out_of_order = "block"`
+is set, and a warning otherwise (the tool still runs it, late).
 
 Offline means migate itself needs no network and sends nothing anywhere; the commands you give it keep your machine's
 network, so an install in `setup` still downloads what your lockfile names, and a framework's telemetry still reports
