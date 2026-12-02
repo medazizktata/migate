@@ -29,7 +29,8 @@ JavaScript and TypeScript, Go, Java, Kotlin, C#, Rust, PHP, Prisma); in a string
 
 ## Lost and overwritten data
 
-Lost data needs rows to be seen, so set `seed` when the tests delete their own rows. A rebuilt table whose children
+Lost data needs rows to be seen, and only the rows `seed` writes are there: the base version's tests run on a copy
+that is put back before the migrations, so without a seed these checks see empty tables. A rebuilt table whose children
 cascade on delete is an error even without rows (MG104) when the tool renames a copy into place, as Drizzle does
 (drizzle-orm#4938); Django rebuilds that way too, but only with foreign keys off, so it is exempt. A tool that drops
 the table and creates it again under its own name leaves no trace without rows: Rails 8.1 on SQLite does this, and its

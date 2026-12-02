@@ -104,7 +104,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG105",
         name: "rows-lost",
-        description: "A table has fewer rows after the migration than before, on a database holding the rows the base version's tests and seed wrote. A rebuild of a parent table with ON DELETE CASCADE children deletes the children this way.",
+        description: "A table has fewer rows after the migration than before, on a database holding the rows the seed wrote (the base version's tests run on a copy that is put back before the migrations, so their rows count only where the database cannot be copied). A rebuild of a parent table with ON DELETE CASCADE children deletes the children this way.",
         axes: "D",
     },
     Rule {
