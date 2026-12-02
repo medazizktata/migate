@@ -48,13 +48,18 @@ enum Command {
     /// Always: migrations frozen once production ran them (MG001-MG003, MG007) and in order (MG004-MG006). With a
     /// [sandbox] section in migate.toml: the base version's tests against a database migrated to head (MG810), the
     /// schema diff and data-loss checks (MG1xx-MG6xx), syntax production's engine lacks (MG701), the sandbox's own
-    /// limits (MG8xx) and contract markers (MG901). Every rule, with its meaning, is in crates/core/src/rules.rs.
+    /// limits (MG8xx) and contract markers (MG901). `migate rules` prints every rule and its meaning.
     Check(check::CheckArgs),
     /// At release: compare production's migration history with the repository and the ledger (MG010-MG012)
     History(check::HistoryArgs),
     /// The ledger of migrations production has run
     #[command(subcommand)]
     Ledger(LedgerCommand),
+    /// Every rule migate reports, or one: its id, what it risks and what it means
+    Rules {
+        /// One rule's id, for example MG105
+        id: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -80,6 +85,38 @@ fn main() -> ExitCode {
         Command::Check(args) => check::check(args),
         Command::History(args) => check::history(args),
         Command::Ledger(LedgerCommand::Record(args)) => check::record(args),
+        Command::Rules { id } => rules(id.as_deref()),
     }
     .into()
+}
+
+/// Print the rule catalogue, or one rule; an unknown id could not be checked (exit 3).
+fn rules(id: Option<&str>) -> Outcome {
+    use migate_core::Severity;
+    use migate_core::rules::{RULES, rule};
+    use std::io::Write;
+    let list: Vec<_> = match id {
+        None => RULES.iter().collect(),
+        Some(id) => match rule(&id.to_ascii_uppercase()) {
+            Some(r) => vec![r],
+            None => {
+                eprintln!("migate: no rule {id}; `migate rules` lists them all");
+                return Outcome::CouldNotCheck;
+            }
+        },
+    };
+    let mut out = std::io::stdout().lock();
+    for r in list {
+        let level = match (r.axes, r.severity()) {
+            ("", _) => "level set by the check".to_string(),
+            (axes, Severity::Error) => format!("risks {axes}, usually an error"),
+            (axes, Severity::Warning) => format!("risks {axes}, usually a warning"),
+            (axes, Severity::Note) => format!("risks {axes}, usually a note"),
+        };
+        // A closed pipe (`migate rules | head`) ends the listing, not the process with a panic.
+        if writeln!(out, "{} {} ({level})\n  {}\n", r.id, r.name, r.description).is_err() {
+            break;
+        }
+    }
+    Outcome::Clean
 }

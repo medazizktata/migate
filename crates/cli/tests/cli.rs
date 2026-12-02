@@ -419,6 +419,36 @@ fn a_usage_error_is_exit_3_not_2() {
 }
 
 #[test]
+fn rules_prints_the_catalogue_and_one_rule() {
+    // Binary users have no rules.rs: every id a finding can name must be explained by the binary itself.
+    let r = Repo::new();
+    let all = r.migate(&["rules"]);
+    let text = String::from_utf8_lossy(&all.stdout);
+    assert_eq!(all.status.code(), Some(0), "{text}");
+    for rule in migate_core::rules::RULES {
+        assert!(
+            text.contains(&format!("{} {} (", rule.id, rule.name)),
+            "{} missing",
+            rule.id
+        );
+    }
+    assert!(
+        text.contains("MG105 rows-lost (risks D, usually an error)"),
+        "{text}"
+    );
+    let one = r.migate(&["rules", "mg105"]);
+    let text = String::from_utf8_lossy(&one.stdout);
+    assert_eq!(one.status.code(), Some(0), "{text}");
+    assert!(
+        text.starts_with("MG105 rows-lost") && !text.contains("MG106"),
+        "{text}"
+    );
+    let unknown = r.migate(&["rules", "MG999"]);
+    assert_eq!(unknown.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("no rule MG999"));
+}
+
+#[test]
 fn the_config_file_supplies_the_settings_and_flags_win() {
     let r = rails();
     r.write("migate.toml", "migrator = \"rails\"\nbase = \"main\"\n");

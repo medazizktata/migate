@@ -3,7 +3,8 @@
 `migate check` always checks the migration files against the ledger and the order rules, with no database. With a
 `[sandbox]` section ([`guides/sandbox.md`](guides/sandbox.md)) it also migrates a throwaway database and reports what
 the change breaks. Each finding has a rule id (`MG201`) and a severity: an error fails the check, a warning asks for a
-look, a note informs. Every rule, with its meaning, is in [`crates/core/src/rules.rs`](../crates/core/src/rules.rs).
+look, a note informs. `migate rules` prints every rule with what it risks and what it means (`migate rules MG105`
+for one).
 
 ## The old version's tests
 

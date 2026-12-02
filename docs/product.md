@@ -218,7 +218,7 @@ planned before large-database support is claimed.
 | Migration record and order rules, eight migration-tool definitions | built and tested in the core |
 | `migate check` and `migate ledger record`: the migration record and order checks on a real repository, no database needed | built and tested (shown on a clone of a real Payload app) |
 | The SQLite schema reader (and a throwaway SQLite database), producing the shared schema model | built and tested; several database files and deferrable foreign keys included |
-| The schema diff and its breaking-change rules (drops, NOT NULL, narrowing, defaults, constraints, views, triggers, enums); every rule is listed in `../crates/core/src/rules.rs` | built and tested in the core |
+| The schema diff and its breaking-change rules (drops, NOT NULL, narrowing, defaults, constraints, views, triggers, enums); `migate rules` lists every rule | built and tested in the core |
 | The live-use check for dropped columns (MG212): the base version's code searched with each migration tool's patterns | built and tested |
 | `migate check` with `[sandbox]`: migrate a throwaway SQLite or PostgreSQL database at base and HEAD, diff, run the base version's tests | built and tested (fresh mode; Rails needs the pre-boot mode, not built) |
 | Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested |

@@ -15,7 +15,7 @@ done, reference to look something up, explanation to understand why, and records
 ## Reference
 
 - [What migate checks](checks.md): every check, and what its findings mean.
-- Every rule with its meaning: [`crates/core/src/rules.rs`](../crates/core/src/rules.rs).
+- Every rule, with what it risks and what it means: `migate rules`, or `migate rules MG105` for one.
 - The migration tools migate knows, as data: [`crates/migrators/migrators/`](../crates/migrators/migrators/).
 
 ## Explanation
