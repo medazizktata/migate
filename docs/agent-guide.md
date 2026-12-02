@@ -170,7 +170,7 @@ tell the user either way.*
 | Truncated output | a conclusion about a set drawn from `head` or `tail` | count first (`wc -l`, `grep -c`); never pipe evidence through `head` |
 | A guard that never fires | a harness scored a stub that printed nothing wrong as "quiet" | point it at `/usr/bin/true` and at a stub printing `{"findings": []}`; both must be reported as failed runs |
 | A filter that hides the test | a subset run stayed green because the filter missed the test's name | list what a filter matched (`cargo test ... -- --list`) before trusting a green subset |
-| A busy machine | PostgreSQL tests timed out; newly built programs stalled at launch | rerun the failing test alone; never report a suite as green from a run with unexplained failures |
+| A busy machine | PostgreSQL tests timed out, or `initdb` failed with "could not create shared memory segment": each test server needs a segment and killed runs leave theirs behind (`ipcs -m` lists them; macOS allows 32) | rerun the failing test alone; run the suite with fewer servers at once, `RUST_TEST_THREADS=4 bash scripts/check.sh`; never report a suite as green from a run with unexplained failures |
 | A precondition that never occurs | a unit test built a state the command line cannot produce | build the state through the binary in an end-to-end test |
 
 ## Docs discipline
