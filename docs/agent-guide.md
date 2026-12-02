@@ -7,14 +7,14 @@ commit `0633db7` in December 2026, whose findings are in the tracker (`backlog s
 
 ## Orientation
 
-Read in this order, and stop when you have what the task needs:
+Read in this order:
 
 1. `AGENTS.md`: the rules, the commands, what is decided.
 2. `README.md`, then `docs/product.md`: what migate promises, what is built, planned or limited.
 3. `docs/checks.md` and `cargo run -q -p migate -- rules`: every rule and what it means.
 4. `docs/architecture-decisions/0001-hexagonal-core.md`: where code may live.
-5. `docs/research/README.md` and `docs/transcript.md`: the research and the owner's direction, before proposing
-   a change of design or scope.
+5. `docs/research/README.md` (and the reports it links) and `docs/transcript.md`: the research and the owner's
+   direction. `AGENTS.md` asks for these before proposing anything.
 
 Where things are:
 
