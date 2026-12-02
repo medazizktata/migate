@@ -171,7 +171,7 @@ planned before large-database support is claimed.
 | | Linters | Atlas | DbProof | migate |
 |---|---|---|---|---|
 | Runs the *old app* against the new schema | no | no | no | **yes** |
-| Catches an *added* column breaking the old app's queries (GitLab #5171) | no | no | no | **yes** |
+| Catches an *added* column breaking the old app's queries (GitLab #5171) | no | no | no | planned: needs the pre-boot mode (a fresh run misses it) |
 | Works with your existing migration tool | yes | no (replaces it) | 4 tools | **yes (data files per tool)** |
 | Databases | one each | several (most paid) | PostgreSQL | **any, by plug-in** |
 | Account or login | no | for most checks | yes | **no** |
