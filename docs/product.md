@@ -4,11 +4,12 @@
 live against the database your new migrations produce, and stops the release if the old app would break.** It works with
 the migration tool, database and hosting you already use.
 
-Status (2026-11-29): partly built; 0.1.0 published 2026-11-25 (`CHANGELOG.md`). Built and tested on SQLite and PostgreSQL:
+Status (2026-12-02): partly built; 0.1.0 published 2026-11-25 (`CHANGELOG.md`). Built and tested on SQLite and PostgreSQL:
 the migration record and order checks, the throwaway-database run, the old app's tests against the new schema, the
 schema comparison (with changes it cannot model named as not checked), the live-use check for dropped columns,
 lost-row and lost-value counts, and, at release, the comparison with production's migration history. Each capability
-below is marked **built** or **planned**; "Where it stands" at the end has the detail.
+below is marked **built** or **planned**, and a built one states its **limit** where an independent audit of
+2026-12-02 found one; "Where it stands" and "Known limits" at the end have the detail.
 
 ## The problem
 
@@ -63,15 +64,22 @@ serving traffic, and does it match what production actually ran?**
    PostgreSQL, with the tests (not yet the models-and-queries fallback); the tests are first run on the old version's
    own database and on one with its tables dropped, so a run that never touched the database is reported as "not
    checked"; the seeded database is copied first and put back after that run, so the run that judges the change starts
-   from the same rows. Planned: the pull request comment (today the end of the test output is shown) and the pre-boot mode Rails
-   needs.*
+   from the same rows. Limits: the "still-live version" is the commit `base` names (the branch the pull request merges
+   into), one per run, and migate does not check that production runs it; the old app is a fresh process started after
+   the migration. Planned: the pull request comment (today the end of the test output is shown), several live versions
+   in one run, and the pre-boot mode Rails needs.*
 2. **A fast schema check.** It compares the schema before and after and names risky changes: dropped or renamed columns,
    NOT NULL without a default, narrowed types, new constraints or triggers. For a dropped column it checks whether any
    live version still uses it, using each framework's own rules (in Rails, a column is in use unless it is listed in
    `ignored_columns`). *Built: the comparison and its rules, and the live-use check (MG212), which searches the live
-   version's code with patterns each migration tool's data file declares.*
+   version's code with patterns each migration tool's data file declares. Limits: for the tools whose apps write SQL by
+   hand (dbmate, Supabase, Wrangler D1) a use counts only when the column's name is within three lines of its table's
+   name; code stored in the database (a function's body) is not searched.*
 3. **The migration record.** It keeps a hash of every migration production has run. Editing or deleting one fails the
-   gate; so does quietly rewriting the record. A comment-only edit is told apart from a real one. *Built.*
+   gate; so does quietly rewriting the record. A comment-only edit is told apart from a real one. *Built, once
+   `migate ledger record` has recorded what production ran: with no ledger file nothing is frozen, and the output does
+   not say so. Limits: the comment-only test misreads some syntax as comments (see "Known limits"), and a change that
+   moves `ledger` in `migate.toml` is not flagged.*
 4. **Order.** A migration merged from an old branch is flagged, as an error where your tool would silently skip it.
    *Built.*
 
@@ -86,8 +94,8 @@ serving traffic, and does it match what production actually ran?**
    the migration really takes. *Planned.*
 
 **When a breaking change is intended,** you mark it as the "contract" step of an expand/contract change, naming the
-object and giving a reason. The override is listed in the pull request comment for a human to see, and it can never
-cover a column that a live version still uses. *Built, for the throwaway-database run: a comment in a new migration,
+object and giving a reason. The override is listed in the pull request comment for a human to see, and it does not
+cover a column the live-use check (MG212) finds in the live version's code. *Built, for the throwaway-database run: a comment in a new migration,
 `-- migate: contract drop-column users.legacy -- unused since v42`, turns that one finding into a note; no reason, or no
 matching finding, fails (MG901); a failing old-version test can never be accepted. Planned: the pull request comment
 that lists accepted contracts.*
@@ -151,9 +159,12 @@ planned before large-database support is claimed.
 - **Free, offline, no account.** One binary, Apache-2.0. Your schema and data never leave your machines. No paid tier is
   planned.
 - **Honest output.** When it cannot check something (a test run that never touched the database, an object kind a reader
-  cannot see), it says "not checked", never "fine".
+  cannot see), it says "not checked", never "fine". *Holds today for a run that failed or could not be judged (exit 3).
+  Not yet for a check that was never configured or had nothing to look at: no `[sandbox]`, no ledger, no seed rows
+  and a sandbox on another engine version than production's all exit 0.*
 - **Every rule earns its place.** Each rule has a case it must fail and one it must pass, and is shown failing by
-  deliberate sabotage before it ships.
+  deliberate sabotage before it ships. *Holds per rule. Not yet per condition or per migration tool: the Rails path of
+  MG212, for one, has no end-to-end test.*
 
 ## What it is not
 
@@ -190,8 +201,9 @@ planned before large-database support is claimed.
 
 ## How we will know it works
 
-- **It catches the real patterns:** the GitHub, GitLab #5171 and CircleCI patterns are reproduced as fixtures and must
-  fail; safe changes must pass. (Shown in a spike on Django, Rails and a real Payload app.)
+- **It catches the real patterns:** the GitHub and CircleCI patterns are reproduced as fixtures and must fail; safe
+  changes must pass. (Shown in a spike on Django, Rails and a real Payload app.) The GitLab #5171 pattern, as it hit
+  processes already running, waits for the pre-boot mode.
 - **Few false alarms:** a safe contract step (a column the old code no longer uses) must pass; every false alarm found
   becomes a fixture.
 - **It stays fast enough:** up to three runs of the old version's tests per live version (on its own database first,
@@ -204,12 +216,12 @@ planned before large-database support is claimed.
 
 - **Getting noticed.** The space is crowded with new tools; trust and adoption are the hard part, not capability.
 - **Teams need tests that touch the database.** The old-app test is only as good as the tests it runs; without them,
-  migate falls back to the schema check and model probes and says so.
+  migate falls back to the schema check and says so (an MG810 note); model probes are planned.
 - **Rails needs a special run** (the old app booted before the migration), which no test runner does out of the box.
 - **One maintainer, many integrations.** Keeping migration tools as data files and the core small is the defence.
 - **Only partly tested so far:** MySQL, SQL Server, production D1, real CI runners and large databases.
 
-## Where it stands (2026-11-29)
+## Where it stands (2026-12-02)
 
 | Part | State |
 |---|---|
@@ -219,16 +231,40 @@ planned before large-database support is claimed.
 | `migate check` and `migate ledger record`: the migration record and order checks on a real repository, no database needed | built and tested (shown on a clone of a real Payload app) |
 | The SQLite schema reader (and a throwaway SQLite database), producing the shared schema model | built and tested; several database files and deferrable foreign keys included |
 | The schema diff and its breaking-change rules (drops, NOT NULL, narrowing, defaults, constraints, views, triggers, enums); `migate rules` lists every rule | built and tested in the core |
-| The live-use check for dropped columns (MG212): the base version's code searched with each migration tool's patterns | built and tested |
+| The live-use check for dropped columns (MG212): the base version's code searched with each migration tool's patterns | built and tested (the Rails rule has unit tests only, no end-to-end test) |
 | `migate check` with `[sandbox]`: migrate a throwaway SQLite or PostgreSQL database at base and HEAD, diff, run the base version's tests | built and tested (fresh mode; Rails needs the pre-boot mode, not built) |
-| Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested |
+| Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested (MG105 needs seed rows; MG107 reads SQL migration files only) |
 | A blind test drive on real Django, Rails, Drizzle, Prisma and D1 projects | done (`end-to-end-testing/2026-11-19-test-drive-1.md`); its findings are being fixed |
-| The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19 (partitions and extension objects skipped) |
+| The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19 (partitions and extension objects skipped; an extension that owns a view stops a run that has a `test`, exit 3) |
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
 | The pre-boot runner, the read-only production counts, rehearsal, PR comment | planned (backlog) |
 | First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`): a binary for x86-64 Linux; no npm, pip, Homebrew or GitHub Action package yet |
 
 Name: migate. Licence: Apache-2.0. Language: Rust.
+
+## Known limits (2026-12-02)
+
+What an independent audit of commit `0633db7` found the built parts do not do. Each is a limit to plan around, not a
+promise; the tracker holds the full list and the fixes.
+
+- **Exit 0 is not "checked and safe".** Warnings exit 0, and so does a check that had nothing to look at (no
+  `[sandbox]`, no ledger, no seed rows). Read the summary line: it names the sandbox only when one ran.
+- **Lost data needs a seed, and a seed is not enough.** Without `seed` the lost-row and lost-value checks see empty
+  tables. With one, an `UPDATE ... WHERE` that overwrites every value with another value still passes.
+- **A changed applied migration can pass as "comment-only" (MG007).** The reader that separates comments from code
+  does not know PostgreSQL `E''` strings, SQLite `[x]` and backtick identifiers, non-breaking spaces, JavaScript regex
+  literals, Ruby heredoc interpolation or Python indentation.
+- **`target_version` is partial.** On SQLite it checks a fixed list of newer constructs, not every one. On PostgreSQL
+  there is no syntax check: the run must happen on production's major, and `MIGATE_PG_BIN` overrides that choice.
+- **Locks, rewrites and replica lag are warnings**, and the lock watch does not see an explicit `LOCK TABLE` or, before
+  PostgreSQL 17, a `REINDEX`.
+- **The base is the tip of the branch named by `base`.** A branch that has not merged that tip is told a migration
+  recorded since "is gone" (MG002, MG003) until it is rebased or merged up.
+- **At release, MG012 can be wrong** once a recorded migration's file has been removed from the repository: it says
+  production has no record of a migration the same output lists as run. The check still fails, as it should.
+- **An interrupted or timed-out run prints no JSON or SARIF**, only exit 3 and a line on stderr.
+- **Supabase on PostgreSQL 18 or later with a `test` cannot be judged** (exit 3) until extension-owned views are left
+  out of the emptied-database step.
 
 ## Direction (the owner's, 2026-11-19)
 
