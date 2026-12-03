@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **`migate rehearse`** (PostgreSQL, at release): the pending migrations on a copy of production your own commands
+  make (`[rehearsal]`), timed; MG803 on production's rows, rows and values lost, the copy's history against the
+  repository. An unmasked copy needs a recorded `unmasked_reason`. The copy is removed after the run, on an
+  interrupt, or by the next run after a kill.
+- **The lost-data checks count the rows the base version's tests write**, not only the seed's; the head tests still
+  start from the seed alone. With no row in any table, an MG801 note says lost data was not checked (it used to pass
+  silently).
+- **PostgreSQL:** roles a migration creates no longer break the database's reset between test runs.
+- **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
+- **Docs:** unbuilt features marked planned, the Rails pre-boot limit stated, the sandbox's cleared environment and
+  `pass_env` documented, and out-of-order migrations described as a warning for five tools.
+
 ## v0.1.0 (2026-11-25)
 
 The first release of migate, an offline release gate for database migrations: it blocks a change whose migrations
