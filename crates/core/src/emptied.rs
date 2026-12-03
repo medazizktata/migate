@@ -33,9 +33,35 @@ impl Tok {
 /// shortcut: a DELETE inside a PostgreSQL `DO $$ ... $$` block runs during the migration but is not read; read the
 /// block's body when one is seen in practice.
 pub fn emptied_tables(sql: &str) -> Vec<(u32, String)> {
+    // Read as PostgreSQL nests block comments and as SQLite does not: a table either finds emptied counts.
+    let mut out = emptied_as(sql, true);
+    for found in emptied_as(sql, false) {
+        if !out.contains(&found) {
+            out.push(found);
+        }
+    }
+    out.sort_by_key(|(line, _)| *line);
+    out
+}
+
+/// [`emptied_tables`], with block comments read nested or not.
+fn emptied_as(sql: &str, nested: bool) -> Vec<(u32, String)> {
     let mut created: Vec<String> = Vec::new();
     let mut out = Vec::new();
-    for statement in statements(&lex(sql)) {
+    // A DO block's body runs with the migration, so its statements are read in place.
+    for statement in statements(&lex_with(sql, true, nested)) {
+        // EXPLAIN ANALYZE runs the statement it explains, and a DO block's first statement follows its BEGIN: read
+        // from the statement itself.
+        let statement = match statement.first() {
+            Some((_, t, _)) if t.is("EXPLAIN") || t.is("DO") => {
+                let from = statement
+                    .iter()
+                    .position(|(_, t, _)| t.is("DELETE") || t.is("WITH") || t.is("TRUNCATE"))
+                    .unwrap_or(statement.len());
+                statement[from..].to_vec()
+            }
+            _ => statement,
+        };
         let words: Vec<&Tok> = statement.iter().map(|(_, t, _)| t).collect();
         let at = |i: usize| words.get(i).copied();
         let depth = |i: usize| statement.get(i).map_or(0, |(_, _, d)| *d);
@@ -43,7 +69,7 @@ pub fn emptied_tables(sql: &str) -> Vec<(u32, String)> {
             created.extend(created_table(&words));
             continue;
         }
-        let new = |name: &str| created.contains(&plain(name));
+        let new = |name: &str| created.contains(&unqualified(name));
         if at(0).is_some_and(|t| t.is("TRUNCATE")) {
             let mut i = 1;
             if at(i).is_some_and(|t| t.is("TABLE")) {
@@ -53,7 +79,7 @@ pub fn emptied_tables(sql: &str) -> Vec<(u32, String)> {
                 if at(i).is_some_and(|t| t.is("ONLY")) {
                     i += 1;
                 }
-                let Some((name, next)) = name_at(&words, i) else {
+                let Some((name, next)) = exact_name_at(&words, i) else {
                     break;
                 };
                 if !new(&name) {
@@ -87,7 +113,7 @@ pub fn emptied_tables(sql: &str) -> Vec<(u32, String)> {
             } else {
                 i + 2
             };
-            if let Some((name, _)) = name_at(&words, from)
+            if let Some((name, _)) = exact_name_at(&words, from)
                 && !filtered
                 && !new(&name)
             {
@@ -107,7 +133,7 @@ fn created_table(words: &[&Tok]) -> Option<String> {
         i += 1;
     }
     if at(i).is_some_and(|t| t.is("TABLE")) && !at(i + 1).is_some_and(|t| t.is("IF")) {
-        name_at(words, i + 1).map(|(name, _)| plain(&name))
+        exact_name_at(words, i + 1).map(|(name, _)| unqualified(&name))
     } else {
         None
     }
@@ -136,7 +162,7 @@ pub fn sets_time_zone(sql: &str) -> bool {
 /// without their schema, including those in a `DO` block. Whatever stands under such a name afterwards, the
 /// migrations built themselves.
 pub fn dropped_by_name(sql: &str) -> Vec<String> {
-    let tokens = lex_with(sql, true);
+    let tokens = lex_with(sql, true, true);
     let words: Vec<&Tok> = tokens.iter().map(|(_, t)| t).collect();
     let at = |i: usize| words.get(i).copied();
     let mut out = Vec::new();
@@ -245,6 +271,32 @@ fn name_at(words: &[&Tok], i: usize) -> Option<(String, usize)> {
     Some((parts.join("."), j))
 }
 
+/// As [`name_at`], as the database tells names apart: an unquoted word lower-cased, a quoted name exact (PostgreSQL's
+/// `"Users"` is not `users`). Stricter than [`plain`] where they differ.
+fn exact_name_at(words: &[&Tok], i: usize) -> Option<(String, usize)> {
+    let part = |t: &Tok| match t {
+        Tok::Word(w) => Some(w.to_lowercase()),
+        Tok::Name(n) => Some(n.clone()),
+        Tok::Punct(_) => None,
+    };
+    let mut parts = vec![part(words.get(i)?)?];
+    let mut j = i + 1;
+    while words.get(j) == Some(&&Tok::Punct('.')) {
+        parts.push(part(words.get(j + 1)?)?);
+        j += 2;
+    }
+    Some((parts.join("."), j))
+}
+
+/// A name from [`exact_name_at`] without the default schema (`public`, SQLite's `main`), to compare with.
+fn unqualified(name: &str) -> String {
+    ["public.", "main."]
+        .iter()
+        .find_map(|schema| name.strip_prefix(schema))
+        .unwrap_or(name)
+        .to_string()
+}
+
 /// A table's name to compare with: lower case, without the default schema (`public`, SQLite's `main`).
 fn plain(name: &str) -> String {
     let name = name.to_lowercase();
@@ -270,9 +322,14 @@ pub(crate) fn statements(tokens: &[(u32, Tok)]) -> Vec<Vec<(u32, Tok, usize)>> {
             }
             _ => {}
         }
+        // Only a trigger or a routine has a body: `AS begin` in a view is an alias.
         let creating = current
             .first()
-            .is_some_and(|(_, f, _): &(u32, Tok, usize)| f.is("CREATE"));
+            .is_some_and(|(_, f, _): &(u32, Tok, usize)| f.is("CREATE"))
+            && current
+                .iter()
+                .take(8)
+                .any(|(_, w, _)| w.is("TRIGGER") || w.is("FUNCTION") || w.is("PROCEDURE"));
         if creating && ((t.is("BEGIN") && (body > 0 || depth == 0)) || (body > 0 && t.is("CASE"))) {
             body += 1;
         } else if body > 0 && t.is("END") {
@@ -337,7 +394,7 @@ pub fn objects(sql: &str) -> Option<BTreeSet<String>> {
         "REINDEX", "WITH",
     ];
     let mut out = BTreeSet::new();
-    for statement in statements(&lex_with(sql, false)) {
+    for statement in statements(&lex_with(sql, false, true)) {
         let words: Vec<&Tok> = statement.iter().map(|(_, t, _)| t).collect();
         // A routine's body is text; a trigger only names the routine it runs (EXECUTE FUNCTION f), which counts.
         let routine = (0..words.len()).any(|i| {
@@ -389,12 +446,12 @@ pub fn objects(sql: &str) -> Option<BTreeSet<String>> {
 
 /// Words, quoted names and punctuation with their line; comments, strings and dollar-quoted text are dropped.
 pub(crate) fn lex(sql: &str) -> Vec<(u32, Tok)> {
-    lex_with(sql, false)
+    lex_with(sql, false, true)
 }
 
 /// As [`lex`], and with `do_bodies` the body of each `DO $$ ... $$` block is read in place: it runs during the
 /// migration, where a function's body runs later or never.
-fn lex_with(sql: &str, do_bodies: bool) -> Vec<(u32, Tok)> {
+fn lex_with(sql: &str, do_bodies: bool, nested: bool) -> Vec<(u32, Tok)> {
     let c: Vec<char> = sql.chars().collect();
     let (mut i, mut line, mut out) = (0usize, 1u32, Vec::new());
     let ident = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '$';
@@ -411,9 +468,10 @@ fn lex_with(sql: &str, do_bodies: bool) -> Vec<(u32, Tok)> {
             let end = (i..c.len()).find(|&j| c[j] == '\n').unwrap_or(c.len());
             skip(&mut i, &mut line, end);
         } else if ch == '/' && c.get(i + 1) == Some(&'*') {
+            // PostgreSQL nests block comments; SQLite ends one at the first */.
             let (mut j, mut nest) = (i + 2, 1);
             while j < c.len() && nest > 0 {
-                if c[j] == '/' && c.get(j + 1) == Some(&'*') {
+                if nested && c[j] == '/' && c.get(j + 1) == Some(&'*') {
                     nest += 1;
                     j += 1;
                 } else if c[j] == '*' && c.get(j + 1) == Some(&'/') {
@@ -441,6 +499,11 @@ fn lex_with(sql: &str, do_bodies: bool) -> Vec<(u32, Tok)> {
                     j += 1;
                 }
             }
+            skip(&mut i, &mut line, j + 1);
+        } else if ch == '[' {
+            // SQLite's [bracketed] name.
+            let j = (i + 1..c.len()).find(|&j| c[j] == ']').unwrap_or(c.len());
+            out.push((line, Tok::Name(c[i + 1..j].iter().collect())));
             skip(&mut i, &mut line, j + 1);
         } else if ch == '"' || ch == '`' {
             let mut j = i + 1;
@@ -471,7 +534,7 @@ fn lex_with(sql: &str, do_bodies: bool) -> Vec<(u32, Tok)> {
             if do_bodies && matches!(out.last(), Some((_, t)) if t.is("DO")) {
                 let text: String = c[body..end].iter().collect();
                 out.extend(
-                    lex_with(&text, true)
+                    lex_with(&text, true, nested)
                         .into_iter()
                         .map(|(l, t)| (line + l - 1, t)),
                 );
@@ -486,7 +549,7 @@ fn lex_with(sql: &str, do_bodies: bool) -> Vec<(u32, Tok)> {
         } else {
             if ch == '\n' {
                 line += 1;
-            } else if !ch.is_whitespace() {
+            } else if !ch.is_whitespace() && ch != '\u{feff}' {
                 out.push((line, Tok::Punct(ch)));
             }
             i += 1;
@@ -792,10 +855,10 @@ mod tests {
 
     #[test]
     fn the_lexer_ends_comments_strings_and_quotes_where_the_database_does() {
-        // A nested comment ends at its own close, not the first one.
+        // PostgreSQL ends a nested comment at its own close, SQLite at the first: what either finds counts.
         assert_eq!(
             found("/* a /* b */ DELETE FROM x; */ DELETE FROM y;"),
-            [(1, "y".to_string())]
+            [(1, "y".to_string()), (1, "x".to_string())]
         );
         // Without E, a backslash is an ordinary character: the string ends at the next quote.
         assert_eq!(
@@ -927,6 +990,39 @@ mod tests {
         assert_eq!(
             found("CREATE TRIGGER tr AFTER INSERT ON a BEGIN DELETE FROM b; END;\nDELETE FROM a;"),
             [(2, "a".to_string())]
+        );
+    }
+}
+
+#[cfg(test)]
+mod form_tests {
+    use super::*;
+
+    #[test]
+    fn a_table_emptied_in_any_written_form_is_found() {
+        for sql in [
+            "\u{feff}DELETE FROM users;",
+            "DELETE FROM [users];",
+            "/* /* */ DELETE FROM users;",
+            "CREATE VIEW v AS SELECT 1 AS begin;\nDELETE FROM users;",
+            "EXPLAIN ANALYZE DELETE FROM users;",
+            "DO $$ BEGIN DELETE FROM users; END $$;",
+            "CREATE TABLE \"Users\" (id int);\nDELETE FROM users;",
+        ] {
+            let found: Vec<String> = emptied_tables(sql).into_iter().map(|(_, t)| t).collect();
+            assert!(
+                found.iter().any(|t| t.eq_ignore_ascii_case("users")),
+                "{sql:?}: {found:?}"
+            );
+        }
+        // A table the same migration creates is still exempt, quoted or not.
+        assert_eq!(
+            emptied_tables("CREATE TABLE users (id int);\nDELETE FROM users;"),
+            vec![]
+        );
+        assert_eq!(
+            emptied_tables("CREATE TABLE \"Users\" (id int);\nDELETE FROM \"Users\";"),
+            vec![]
         );
     }
 }

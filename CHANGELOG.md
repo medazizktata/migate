@@ -32,6 +32,9 @@
 - **MG212 possible uses:** for Wrangler D1, Supabase and dbmate, a dropped column the old code names in a file that
   names its table, but farther from it than three lines, is now a warning (a use that cannot be ruled out) instead
   of nothing.
+- **MG107 reads more forms:** a table emptied after a BOM, as `[users]`, after a comment PostgreSQL nests and SQLite
+  does not, after a view's `AS begin`, under `EXPLAIN ANALYZE`, inside a `DO` block, or as `users` beside a new
+  `"Users"`, is now found.
 - **SQLite:** a comment holding `)` or `,` in a table's stored definition no longer hides a CHECK added (MG301) or
   a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
