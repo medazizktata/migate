@@ -132,6 +132,12 @@ for g in ("corpus", "own", "diagnostic"):
     print(g)
     for k, v in sorted(collections.Counter(c for i, c, _ in rows if group(i) == g).items()):
         print(f"{v:4} {k}")
-base = dict(l.split("\t")[:2] for l in list(open(HERE / "baseline.tsv"))[1:]) if (HERE / "baseline.tsv").exists() else {}
+lines = [l.rstrip("\n").split("\t") for l in list(open(HERE / "baseline.tsv"))[1:]] if (HERE / "baseline.tsv").exists() else []
+base = {l[0]: l[1] for l in lines}
 moved = [(i, base[i], c) for i, c, _ in rows if i in base and base[i] != c]
 print(f"\n{len(moved)} differ from baseline.tsv" + "".join(f"\n  {i}: {a} -> {b}" for i, a, b in moved))
+# The class can stay while a level moves (an error demoted to a warning exits 0): compare each finding's rule/level.
+marks = lambda f: sorted(x.split(" ", 1)[0] for x in f.split("; ") if x)
+was = {l[0]: (l[2] if len(l) > 2 else "") for l in lines}
+shifted = [(i, marks(was[i]), marks(f)) for i, _, f in rows if i in was and marks(was[i]) != marks(f)]
+print(f"{len(shifted)} differ in rules or levels" + "".join(f"\n  {i}: {' '.join(a)} -> {' '.join(b)}" for i, a, b in shifted))
