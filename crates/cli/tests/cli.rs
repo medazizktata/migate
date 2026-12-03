@@ -5305,3 +5305,226 @@ fn a_symbolic_link_in_place_of_the_runs_folder_is_refused() {
         "nothing was written through the link"
     );
 }
+
+/// "Production" for a rehearsal: a PostgreSQL server of its own, with the first migration applied by the project's
+/// own command, three users (two sharing an email) and a ledger recording what it ran. The repository's `pr` branch
+/// adds `second`. `rehearsal` is the [rehearsal] section, where `{admin}` is a superuser URL to `template1` and `{base}`
+/// the server's URL without a database.
+fn rehearsal_repo(second: &str, rehearsal: &str) -> (Repo, migate_engine_postgres::Server, String) {
+    let r = Repo::new();
+    fs::create_dir_all(r.dir.join("production")).unwrap();
+    let server = migate_engine_postgres::Server::start(
+        &r.dir.join("production"),
+        None,
+        &migate_migrators::tools().postgres_bin_dirs,
+        &std::collections::BTreeMap::new(),
+        &mut |c| c.spawn(),
+    )
+    .unwrap();
+    let url = server.url().to_string();
+    let base = url.rsplit_once('/').unwrap().0.to_string();
+    let admin = format!("{base}/template1");
+    r.write(".gitignore", "production/\n");
+    r.write("apply.sh", PG_APPLY);
+    r.write(
+        "migrations/0001_init.sql",
+        "create table users (id serial primary key, email text not null, legacy text);",
+    );
+    let apply = Command::new("sh")
+        .arg("apply.sh")
+        .current_dir(&r.dir)
+        .env("DATABASE_URL", &url)
+        .env("PATH", pg_path())
+        .output()
+        .unwrap();
+    assert!(apply.status.success(), "{apply:?}");
+    psql_at(
+        &url,
+        "insert into users (email) values ('a@x'), ('a@x'), ('b@x')",
+    );
+    let config = format!(
+        "migrator = \"wrangler-d1\"\nbase = \"main\"\n[sandbox]\nengine = \"postgres\"\nmigrate = \"sh apply.sh\"\n\
+         env = {{ DATABASE_URL = \"{{url}}\" }}\n[rehearsal]\n{}",
+        rehearsal
+            .replace("{admin}", &admin)
+            .replace("{base}", &base)
+    );
+    r.write("migate.toml", &config);
+    r.commit("init");
+    let rec = r.migate(&["ledger", "record", "--all"]);
+    assert!(rec.status.success(), "{rec:?}");
+    r.commit("ledger");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write("migrations/0002_change.sql", second);
+    r.commit("change");
+    (r, server, url)
+}
+
+/// The folder holding the machine's PostgreSQL client programs, first on a `PATH`.
+fn pg_path() -> String {
+    let bin = std::env::var("MIGATE_PG_BIN").ok().unwrap_or_else(|| {
+        migate_migrators::tools()
+            .postgres_bin_dirs
+            .iter()
+            .flat_map(|d| {
+                (15..=19)
+                    .rev()
+                    .map(move |m| d.replace("{major}", &m.to_string()))
+            })
+            .find(|d| std::path::Path::new(d).join("psql").is_file())
+            .unwrap()
+    });
+    format!("{bin}:{}", std::env::var("PATH").unwrap_or_default())
+}
+
+/// One query's output, tuples only.
+fn psql_at(url: &str, sql: &str) -> String {
+    let out = Command::new("psql")
+        .args(["-XAtq", url, "-c", sql])
+        .env("PATH", pg_path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{sql}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+const COPY: &str = r#"copy = "psql -XAtq '{admin}' -c 'create database rehearsal_copy template migate' && echo '{base}/rehearsal_copy'"
+destroy = "psql -XAtq '{admin}' -c 'drop database rehearsal_copy with (force)'"
+data = "masked"
+"#;
+
+fn copies(url: &str) -> String {
+    psql_at(
+        url,
+        "select count(*) from pg_database where datname like 'rehearsal_%'",
+    )
+}
+
+#[test]
+fn rehearse_counts_production_rows_a_migration_deletes() {
+    let (r, _prod, url) = rehearsal_repo("delete from users where email = 'a@x';", COPY);
+    let out = r.migate(&["rehearse"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{text}{err}");
+    assert!(
+        text.contains("MG105") && text.contains("3 rows before the migrations, 1 after"),
+        "{text}"
+    );
+    assert!(err.contains("the migrations took"), "{err}");
+    assert!(text.contains("a copy of production"), "{text}");
+    // Production is untouched, and the copy is gone.
+    assert_eq!(psql_at(&url, "select count(*) from users"), "3");
+    assert_eq!(copies(&url), "0");
+}
+
+#[test]
+fn rehearse_fails_a_migration_production_rows_break_and_still_removes_the_copy() {
+    let (r, _prod, url) = rehearsal_repo(
+        "alter table users add constraint one_email unique (email);",
+        COPY,
+    );
+    let out = r.migate(&["rehearse"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("MG803") && text.contains("copy of production"),
+        "{text}"
+    );
+    assert_eq!(copies(&url), "0");
+    // The same migration on the copy's empty twin would pass: only production's rows break it.
+}
+
+#[test]
+fn rehearse_refuses_unmasked_rows_without_a_recorded_reason() {
+    let unmasked = COPY.replace("data = \"masked\"", "data = \"unmasked\"");
+    let (r, _prod, url) = rehearsal_repo("alter table users add column nickname text;", &unmasked);
+    let out = r.migate(&["rehearse"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(err.contains("unmasked_reason"), "{err}");
+    assert_eq!(copies(&url), "0", "refused before any copy was made");
+    // With a reason it runs, and says so.
+    r.write(
+        "migate.toml",
+        &r.read("migate.toml").replace(
+            "data = \"unmasked\"",
+            "data = \"unmasked\"\nunmasked_reason = \"no personal data in this test\"",
+        ),
+    );
+    let out = r.migate(&["rehearse"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(
+        err.contains("unmasked rows (no personal data in this test)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn rehearse_puts_the_copy_back_through_its_own_commands() {
+    // No destroy: the copy stays, put back to production's state by the provider's own commands.
+    let hooks = r#"copy = "psql -XAtq '{admin}' -c 'create database rehearsal_copy template migate' && echo '{base}/rehearsal_copy'"
+set_aside = "psql -XAtq '{admin}' -c 'create database rehearsal_saved template rehearsal_copy'"
+put_back = "psql -XAtq '{admin}' -c 'drop database rehearsal_copy with (force)' -c 'alter database rehearsal_saved rename to rehearsal_copy'"
+data = "masked"
+"#;
+    let (r, _prod, url) = rehearsal_repo("delete from users where email = 'b@x';", hooks);
+    let out = r.migate(&["rehearse"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("MG105"), "{text}");
+    let copy = format!("{}/rehearsal_copy", url.rsplit_once('/').unwrap().0);
+    assert_eq!(psql_at(&copy, "select count(*) from users"), "3");
+    assert_eq!(psql_at(&copy, "select count(*) from d1_migrations"), "1");
+}
+
+#[test]
+fn rehearse_removes_the_copy_when_interrupted_or_after_a_kill() {
+    let (r, _prod, url) = rehearsal_repo("alter table users add column nickname text;", COPY);
+    // A migrate command slow enough to stop in the middle of.
+    r.write(
+        "migate.toml",
+        &r.read("migate.toml").replace(
+            "migrate = \"sh apply.sh\"",
+            "migrate = \"sleep 30; sh apply.sh\"",
+        ),
+    );
+    let stop_midway = |signal: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_migate"))
+            .current_dir(&r.dir)
+            .arg("rehearse")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while copies(&url) != "1" {
+            assert!(std::time::Instant::now() < deadline, "no copy was made");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        Command::new("kill")
+            .args([signal, &child.id().to_string()])
+            .status()
+            .unwrap();
+        child.wait().unwrap()
+    };
+    // Ctrl-C: the rehearsal removes its own copy before it exits.
+    let status = stop_midway("-INT");
+    assert_eq!(status.code(), Some(3));
+    assert_eq!(copies(&url), "0", "an interrupted rehearsal left its copy");
+    // SIGKILL leaves the copy; the next rehearsal removes it first, or its own copy could not be made.
+    stop_midway("-KILL");
+    assert_eq!(copies(&url), "1");
+    r.write(
+        "migate.toml",
+        &r.read("migate.toml").replace(
+            "migrate = \"sleep 30; sh apply.sh\"",
+            "migrate = \"sh apply.sh\"",
+        ),
+    );
+    let out = r.migate(&["rehearse"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(copies(&url), "0");
+}

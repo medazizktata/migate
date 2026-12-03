@@ -56,6 +56,15 @@ pub struct HistoryArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct RehearseArgs {
+    #[command(flatten)]
+    pub common: Common,
+    /// Output format
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    pub format: Format,
+}
+
+#[derive(Debug, Args)]
 pub struct RecordArgs {
     #[command(flatten)]
     pub common: Common,
@@ -76,6 +85,7 @@ struct Settings {
     ledger_format: ledger_file::Format,
     base: String,
     sandbox: Option<config::Sandbox>,
+    rehearsal: Option<config::Rehearsal>,
 }
 
 fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> {
@@ -121,6 +131,7 @@ fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> 
             .or(file.base)
             .unwrap_or_else(|| "origin/main".into()),
         sandbox: file.sandbox,
+        rehearsal: file.rehearsal,
     })
 }
 
@@ -396,6 +407,90 @@ fn run_history(args: &HistoryArgs, s: &Settings) -> Result<History, String> {
         .map(|f| (f.id.clone(), f.path.clone()))
         .collect();
     Ok((findings, files, applied.len()))
+}
+
+/// `migate rehearse`, in the release job: the pending migrations on a copy of production, timed, with the copy's own
+/// history compared with the repository and the ledger. Credentials in any message are hidden.
+pub fn rehearse(args: &RehearseArgs) -> Outcome {
+    match settings(&args.common, None).and_then(|s| run_rehearse(&s).map(|r| (s, r))) {
+        Ok((s, (mut findings, files, r))) => {
+            for f in &mut findings {
+                f.object = redact(&f.object);
+                f.message = redact(&f.message);
+            }
+            let sandbox = format!(
+                "{}, migrations took {:.1} s",
+                r.engine,
+                r.took.as_secs_f64()
+            );
+            eprintln!(
+                "migate: the migrations took {:.1} s on the copy",
+                r.took.as_secs_f64()
+            );
+            let cx = Context {
+                migrator: &s.migrator.id,
+                base: "production (a copy)",
+                checked: r.applied.len(),
+                sandbox: Some(&sandbox),
+                not_checked: None,
+                files: &files,
+                ledger: &s.ledger,
+            };
+            emit(&output::render(args.format, &findings, &cx));
+            if findings.iter().any(|f| f.severity == Severity::Error) {
+                Outcome::Errors
+            } else {
+                Outcome::Clean
+            }
+        }
+        Err(e) => {
+            let e = redact(&e);
+            eprintln!("migate: could not rehearse: {e}");
+            if let Some(report) = output::render_failure(args.format, &e) {
+                emit(&report);
+            }
+            Outcome::CouldNotCheck
+        }
+    }
+}
+
+type Rehearsal = (
+    Vec<Finding>,
+    BTreeMap<String, String>,
+    crate::sandbox::Rehearsed,
+);
+
+fn run_rehearse(s: &Settings) -> Result<Rehearsal, String> {
+    let cfg = s.sandbox.as_ref().ok_or(
+        "a rehearsal runs the project's migrate command as a check would: add a [sandbox] section",
+    )?;
+    let r = s
+        .rehearsal
+        .as_ref()
+        .ok_or("no [rehearsal] section in migate.toml: it says how to make a copy of production")?;
+    let project = project::read(&s.root, &s.migrator)?;
+    let ledger = ledger_file::read(&s.root.join(&s.ledger), s.ledger_format)?;
+    let ran: BTreeSet<String> = ledger.keys().cloned().collect();
+    let rehearsed = crate::sandbox::rehearse(cfg, r, &s.migrator, &s.root, &ran)?;
+    let mut findings = if rehearsed.applied.is_empty() {
+        vec![Finding::new(
+            "MG801",
+            Severity::Warning,
+            "history",
+            "not checked: the copy's migration history is empty, so it was not compared with the repository (is it \
+             a copy of production?)"
+                .to_string(),
+        )]
+    } else {
+        migate_core::history::compare(&rehearsed.applied, &project.migrations, &ledger)
+    };
+    findings.extend(rehearsed.findings.iter().cloned());
+    let files = project
+        .files
+        .iter()
+        .map(|f| (f.id.clone(), f.path.clone()))
+        .collect();
+    Ok((findings, files, rehearsed))
 }
 
 /// `text` with the credentials in any URL hidden: `postgres://user:secret@host` becomes `postgres://***@host`.

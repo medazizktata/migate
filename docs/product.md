@@ -91,7 +91,9 @@ serving traffic, and does it match what production actually ran?**
    would violate the new NOT NULL, are there duplicates for the new UNIQUE, is the index you are dropping still used.
    Only counts leave production. *Planned.*
 7. **Optional rehearsal** on a copy of production, for teams that can make one: catches data loss and measures how long
-   the migration really takes. *Planned.*
+   the migration really takes. *Built for PostgreSQL: `migate rehearse` runs the pending migrations on a copy your
+   commands make (`[rehearsal]`), times them, compares the copy's history, and refuses an unmasked copy without a
+   recorded reason ([`guides/rehearsal.md`](guides/rehearsal.md)). The base version's tests do not run on the copy.*
 
 **When a breaking change is intended,** you mark it as the "contract" step of an expand/contract change, naming the
 object and giving a reason. The override is listed in the pull request comment for a human to see, and it does not
@@ -237,7 +239,8 @@ planned before large-database support is claimed.
 | A blind test drive on real Django, Rails, Drizzle, Prisma and D1 projects | done (`end-to-end-testing/2026-11-19-test-drive-1.md`); its findings are being fixed |
 | The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19 (partitions and extension objects skipped; an extension that owns a view stops a run that has a `test`, exit 3) |
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
-| The pre-boot runner, the read-only production counts, rehearsal, PR comment | planned (backlog) |
+| `migate rehearse`: the pending migrations on a copy of production made by your commands, timed (PostgreSQL) | built and tested (end-to-end on a local server standing in for production) |
+| The pre-boot runner, the read-only production counts, PR comment | planned (backlog) |
 | First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`): a binary for x86-64 Linux; no npm, pip, Homebrew or GitHub Action package yet |
 
 Name: migate. Licence: Apache-2.0. Language: Rust.

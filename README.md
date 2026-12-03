@@ -59,6 +59,7 @@ Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--fo
 | [Setting up the sandbox](docs/guides/sandbox.md) | `[sandbox]` for SQLite, D1, PostgreSQL, Supabase and container images; test frameworks; production's engine version |
 | [Accepting an intended change](docs/guides/contract-markers.md) | the markers that accept the contract step of expand/contract |
 | [Checking production's history at release](docs/guides/release-history.md) | `migate history` with `psql`, `sqlite3` or Wrangler |
+| [Rehearsing on a copy of production](docs/guides/rehearsal.md) | `migate rehearse`: the migrations on production's real rows, timed |
 | [What migate checks](docs/checks.md) | every check and what its findings mean |
 | [The documentation index](docs/README.md) | the product, the research behind it, the architecture, test records |
 

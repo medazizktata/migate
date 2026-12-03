@@ -22,6 +22,14 @@
 //! settings = { lock_timeout = "5s" }            # optional, PostgreSQL: settings production's role or connection has
 //! keep_output = "migate-output"                 # optional: every command's full output, one file per step
 //! timeout = "60m"                               # optional: the whole run's limit (s, m or h; the default is 60m)
+//!
+//! # Optional, PostgreSQL: `migate rehearse` runs the pending migrations on a copy of production, in the release job.
+//! [rehearsal]
+//! copy = "./make-copy.sh"                       # makes the copy; its last line of output is the copy's URL
+//! set_aside = "./snapshot.sh"                   # optional: save the copy's state ($MIGATE_URL); else migate copies it
+//! put_back = "./restore.sh"                     # optional: return to that state
+//! destroy = "./drop-copy.sh"                    # removes the copy, also when the run fails or is interrupted
+//! data = "masked"                               # or "unmasked", with unmasked_reason: production's real rows
 //! ```
 
 use std::collections::BTreeMap;
@@ -48,6 +56,32 @@ pub struct Config {
     /// The folder whose migrations this migrator runs, when the project keeps more than one migration set.
     pub migrations_dir: Option<String>,
     pub sandbox: Option<Sandbox>,
+    pub rehearsal: Option<Rehearsal>,
+}
+
+/// `[rehearsal]`: the commands that make and manage a copy of production for `migate rehearse`. Each runs with
+/// migate's own environment (a provider's credentials) and `MIGATE_URL` set to the copy's URL; the project's own
+/// commands get the filtered `[sandbox]` environment, as in a check.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rehearsal {
+    /// Makes the copy (a restored backup, a database branch, a snapshot's clone) and prints its connection URL on its
+    /// last line of output. Never a copy that reads from production as it goes: the migrations need a full one.
+    pub copy: String,
+    pub set_aside: Option<String>,
+    pub put_back: Option<String>,
+    pub destroy: Option<String>,
+    /// What the copy holds: `masked` (personal data replaced) or `unmasked` (production's real rows), which needs
+    /// `unmasked_reason`: a deliberate, recorded decision, since every command and tool that reads the copy sees them.
+    pub data: Data,
+    pub unmasked_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Data {
+    Masked,
+    Unmasked,
 }
 
 /// The database engine the throwaway database runs on.

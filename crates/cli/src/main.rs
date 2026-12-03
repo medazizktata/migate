@@ -52,6 +52,9 @@ enum Command {
     Check(check::CheckArgs),
     /// At release: compare production's migration history with the repository and the ledger (MG010-MG012)
     History(check::HistoryArgs),
+    /// At release: run the pending migrations on a copy of production ([rehearsal]), timed, and judge what they do
+    /// to its rows and schema
+    Rehearse(check::RehearseArgs),
     /// The ledger of migrations production has run
     #[command(subcommand)]
     Ledger(LedgerCommand),
@@ -84,6 +87,7 @@ fn main() -> ExitCode {
     match &cli.command {
         Command::Check(args) => check::check(args),
         Command::History(args) => check::history(args),
+        Command::Rehearse(args) => check::rehearse(args),
         Command::Ledger(LedgerCommand::Record(args)) => check::record(args),
         Command::Rules { id } => rules(id.as_deref()),
     }

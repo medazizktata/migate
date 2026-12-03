@@ -47,6 +47,20 @@ const USER: &str = "postgres";
 /// The file in a run's folder that names its container, written before the container exists.
 const CONTAINER: &str = "container";
 
+/// The file in a run's folder that holds an external copy's `destroy` command and URL, written once the copy exists,
+/// so a run stopped from then on still removes the copy (`stop_left_server`).
+const EXTERNAL: &str = "external";
+
+/// The commands that manage a database migate did not make (a copy of production for a rehearsal), each run by `sh`
+/// with `MIGATE_URL` set to the copy's URL. Without `set_aside` and `put_back`, migate copies the database itself,
+/// which needs a superuser's URL.
+#[derive(Debug, Clone, Default)]
+pub struct Hooks {
+    pub set_aside: Option<String>,
+    pub put_back: Option<String>,
+    pub destroy: Option<String>,
+}
+
 /// A throwaway Postgres: a fresh cluster in `dir`, or a container from an image, served on a free local port until
 /// dropped.
 #[derive(Debug)]
@@ -64,6 +78,8 @@ enum Process {
     Local(Child),
     /// The container's name.
     Container(String),
+    /// A database someone else made, managed through these commands.
+    External(Hooks),
 }
 
 impl Server {
@@ -317,6 +333,40 @@ impl Server {
         Ok(server)
     }
 
+    /// A database migate did not make, at `url` (a copy of production for a rehearsal), managed through `hooks`; the
+    /// client programs are the machine's own. Its `destroy` is recorded in `dir` first, so an interrupted run still
+    /// removes the copy.
+    pub fn external(
+        dir: &Path,
+        url: &str,
+        install_dirs: &[String],
+        hooks: Hooks,
+    ) -> Result<Server, String> {
+        let bin = bindir(None, install_dirs)?;
+        if let Some(destroy) = &hooks.destroy {
+            // The URL may hold a password: readable by this user only.
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let record = dir.join(EXTERNAL);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&record)
+                .and_then(|mut f| f.write_all(format!("{url}\n{destroy}").as_bytes()))
+                .map_err(|e| format!("{}: {e}", record.display()))?;
+        }
+        let server = Server {
+            bin,
+            url: url.to_string(),
+            project_url: url.to_string(),
+            process: Process::External(hooks),
+        };
+        psql(&server.bin, &server.url, "select 1")
+            .map_err(|e| format!("the copy at its URL does not accept connections: {e}"))?;
+        Ok(server)
+    }
+
     /// Wait until the server started accepts connections, for up to `within`; `exited` says why when the server has
     /// already stopped, which a server that failed at start (a busy port, a bad setting) has, so it is said at once.
     fn wait_ready(
@@ -347,7 +397,7 @@ impl Server {
     pub fn pid(&self) -> Option<u32> {
         match &self.process {
             Process::Local(child) => Some(child.id()),
-            Process::Container(_) => None,
+            Process::Container(_) | Process::External(_) => None,
         }
     }
 
@@ -374,6 +424,12 @@ impl Drop for Server {
         let child = match &mut self.process {
             Process::Local(child) => child,
             Process::Container(name) => return remove_container(name),
+            Process::External(hooks) => {
+                if let Some(destroy) = &hooks.destroy {
+                    let _ = run_hook("destroy", destroy, &self.url);
+                }
+                return;
+            }
         };
         // Exited already (at start): its pid may belong to another process by now.
         if matches!(child.try_wait(), Ok(Some(_))) {
@@ -432,6 +488,12 @@ fn docker(args: &[&str]) -> Result<String, String> {
 pub fn stop_left_server(dir: &Path) {
     if let Ok(name) = std::fs::read_to_string(dir.join(CONTAINER)) {
         return remove_container(name.trim());
+    }
+    if let Ok(record) = std::fs::read_to_string(dir.join(EXTERNAL)) {
+        if let Some((url, destroy)) = record.split_once('\n') {
+            let _ = run_hook("destroy", destroy, url);
+        }
+        return;
     }
     let data = dir.join("pgdata");
     let Some(pid) = std::fs::read_to_string(data.join("postmaster.pid"))
@@ -857,6 +919,13 @@ impl engine::Database for Db<'_> {
     }
 
     fn set_aside(&self) -> Result<(), String> {
+        if let Process::External(Hooks {
+            set_aside: Some(command),
+            ..
+        }) = &self.0.process
+        {
+            return run_hook("set_aside", command, &self.0.url);
+        }
         let (admin, name) = self.0.maintenance();
         let bin = &self.0.bin;
         psql(bin, &admin, &format!("drop database if exists {ASIDE}"))?;
@@ -885,6 +954,13 @@ impl engine::Database for Db<'_> {
     }
 
     fn put_back(&self) -> Result<(), String> {
+        if let Process::External(Hooks {
+            put_back: Some(command),
+            ..
+        }) = &self.0.process
+        {
+            return run_hook("put_back", command, &self.0.url);
+        }
         let (admin, name) = self.0.maintenance();
         let bin = &self.0.bin;
         psql(
@@ -912,6 +988,23 @@ impl engine::Database for Db<'_> {
         )
         .map(|_| ())
     }
+}
+
+/// Run one of an external database's commands (`what` names it in errors) with `MIGATE_URL` set to `url`.
+fn run_hook(what: &str, command: &str, url: &str) -> Result<(), String> {
+    let out = Command::new("sh")
+        .args(["-c", command])
+        .env("MIGATE_URL", url)
+        .output()
+        .map_err(|e| format!("the {what} command could not start: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "the {what} command failed ({}):\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr).trim_end()
+    ))
 }
 
 /// The copy [`engine::Database::set_aside`] keeps, in the same server.

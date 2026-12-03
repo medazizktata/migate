@@ -10,6 +10,7 @@ done, reference to look something up, explanation to understand why, and records
 - [Accepting an intended change](guides/contract-markers.md): contract markers, trigger markers, and a project's own
   record and markers.
 - [Checking production's history at release](guides/release-history.md): `migate history`.
+- [Rehearsing on a copy of production](guides/rehearsal.md): `migate rehearse`, `[rehearsal]` and the data rule.
 - [Releasing migate](releasing.md), and [the self-hosted CI runner](ci-runner.md).
 - [Working on migate](agent-guide.md): for contributors and coding agents; the working loop, recipes, verification
   traps and when to ask the owner. The rules themselves are in [`AGENTS.md`](../AGENTS.md).

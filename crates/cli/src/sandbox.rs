@@ -23,7 +23,7 @@ use migate_core::schema::{Detail, Kind, Snapshot};
 use migate_core::{Finding, Severity};
 use migate_migrators::Migrator;
 
-use crate::config::{Engine, Sandbox};
+use crate::config::{Data, Engine, Rehearsal, Sandbox};
 use crate::{engines, project};
 use migate_migrators::tools;
 
@@ -127,47 +127,8 @@ pub fn run(
         ));
     }
     let migrate = vars(command);
-    let mut env: BTreeMap<String, String> = std::env::vars()
-        .filter(|(k, _)| {
-            PASSED.contains(&k.as_str())
-                || PASSED_PREFIXES.iter().any(|p| k.starts_with(p))
-                || tools().pass_env.contains(k)
-                || tools()
-                    .pass_env_prefixes
-                    .iter()
-                    .any(|p| k.starts_with(p.as_str()))
-                || cfg.pass_env.contains(k)
-        })
-        .collect();
-    env.extend(
-        migrator
-            .migrate
-            .env
-            .iter()
-            .chain(&cfg.env)
-            .map(|(k, v)| (k.clone(), vars(v))),
-    );
-    // The migrate command also gets the migrator's run mode; the config's own values still win.
-    // The project's own temp files (test runners, Wrangler) go in the run's folder, so its cleanup takes them too.
-    let scratch = tmp.0.join("tmp");
-    std::fs::create_dir_all(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
-    for var in ["TMPDIR", "TEMP", "TMP"] {
-        env.insert(var.into(), scratch.to_string_lossy().into_owned());
-    }
-    // Tools that would write under HOME are pointed into the run (tools.toml); a value the configuration sets wins.
-    for (var, value) in &tools().env {
-        env.entry(var.clone()).or_insert_with(|| vars(value));
-    }
+    let (env, migrate_env) = command_env(cfg, migrator, &vars, &tmp.0)?;
     let kept = Kept::new(cfg.keep_output.as_deref().map(|p| root.join(p)))?;
-    let mut migrate_env = env.clone();
-    migrate_env.extend(
-        migrator
-            .migrate
-            .migrate_env
-            .iter()
-            .chain(&cfg.env)
-            .map(|(k, v)| (k.clone(), vars(v))),
-    );
 
     let prefix = git(root, &["rev-parse", "--show-prefix"])?;
     if !git(root, &["status", "--porcelain", "--", "."])?.is_empty() {
@@ -819,6 +780,327 @@ fn history_table(query: &str) -> Option<String> {
     words.find(|w| w.eq_ignore_ascii_case("from"))?;
     let name = words.next()?.rsplit('.').next()?.trim_matches('"');
     (!name.is_empty()).then(|| name.to_string())
+}
+
+/// A rehearsal: the findings on the copy, the engine and version it runs, how long the migrations took, and the
+/// migrations the copy's history lists (production's, as copied).
+pub struct Rehearsed {
+    pub findings: Vec<Finding>,
+    pub engine: String,
+    pub took: Duration,
+    pub applied: Vec<String>,
+}
+
+/// Run the migrations production has not run (`ran`, from the ledger) on a copy of production made by `[rehearsal]`:
+/// time them, and judge what they do to production's own rows and schema. The copy is put back when `put_back` is set
+/// and removed by `destroy`, also when the run fails or is interrupted. The tests stay in the check's throwaway
+/// sandbox: they would write into production's rows.
+pub fn rehearse(
+    cfg: &Sandbox,
+    r: &Rehearsal,
+    migrator: &Migrator,
+    root: &Path,
+    ran: &BTreeSet<String>,
+) -> Result<Rehearsed, String> {
+    if cfg.engine != Engine::Postgres {
+        return Err(
+            "a rehearsal runs on PostgreSQL: set engine = \"postgres\" under [sandbox]".into(),
+        );
+    }
+    if r.set_aside.is_some() != r.put_back.is_some() {
+        return Err("[rehearsal] set_aside and put_back go together: one returns to the state the other saved".into());
+    }
+    match (r.data, r.unmasked_reason.as_deref().map(str::trim)) {
+        (Data::Unmasked, None | Some("")) => {
+            return Err(
+                "[rehearsal] data = \"unmasked\" needs unmasked_reason: the copy holds production's real rows, which \
+                 every command and tool that reads it sees; mask them, or record why not"
+                    .into(),
+            );
+        }
+        (Data::Unmasked, Some(why)) => {
+            eprintln!("migate: the copy holds production's unmasked rows ({why})");
+        }
+        (Data::Masked, _) => {}
+    }
+    on_signals();
+    let tmp = TempDir::create()?;
+    // As in a check: name the repository, and remove what killed runs left (a copy a killed rehearsal made, too).
+    let repo = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let _ = std::fs::write(tmp.0.join("repo"), repo.as_os_str().as_encoded_bytes());
+    sweep(root, &tmp.0);
+    let dir = tmp.0.join("db");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let history = migrator
+        .history
+        .postgres
+        .as_deref()
+        .unwrap_or(&migrator.history.query);
+    let prefix = git(root, &["rev-parse", "--show-prefix"])?;
+    let head = Checkout::add(root, "HEAD", &tmp.0.join("head"))?;
+    let head_dir = head.0.join(prefix.trim());
+
+    // The provider's commands get migate's own environment (its credentials), never the project's commands.
+    let own: BTreeMap<String, String> = std::env::vars().collect();
+    eprintln!("migate: making the copy of production");
+    let out = sh(&r.copy, root, &own)?;
+    if !out.status.success() {
+        return Err(format!(
+            "the [rehearsal] copy command failed:\n{}",
+            tail(&out)
+        ));
+    }
+    let url = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or_default()
+        .to_string();
+    if !(url.starts_with("postgres://") || url.starts_with("postgresql://")) {
+        return Err(
+            "the [rehearsal] copy command must print the copy's connection URL (postgres://...) as its last line"
+                .into(),
+        );
+    }
+    let sandbox = engines::external(
+        &dir,
+        &url,
+        migate_engine_postgres::Hooks {
+            set_aside: r.set_aside.clone(),
+            put_back: r.put_back.clone(),
+            destroy: r.destroy.clone(),
+        },
+    )?;
+    let placeholders = sandbox.placeholders();
+    let name = cfg.database_name.clone().unwrap_or_default();
+    let vars = |s: &str| {
+        let mut s = s
+            .replace("{dir}", &dir.to_string_lossy())
+            .replace("{database}", &name);
+        for (key, value) in &placeholders {
+            s = s.replace(&format!("{{{key}}}"), value);
+        }
+        s
+    };
+    let migrate = vars(cfg.migrate.as_deref().unwrap_or(&migrator.migrate.command));
+    let (env, migrate_env) = command_env(cfg, migrator, &vars, &tmp.0)?;
+    let kept = Kept::new(cfg.keep_output.as_deref().map(|p| root.join(p)))?;
+    if let Some(setup) = &cfg.setup {
+        let out = kept.save("head-setup", sh(&vars(setup), &head_dir, &env)?)?;
+        if !out.status.success() {
+            return Err(format!(
+                "the setup command failed in the head checkout:\n{}",
+                tail(&out)
+            ));
+        }
+    }
+
+    let db = sandbox.open(history)?;
+    let psql = placeholders
+        .iter()
+        .find(|(k, _)| *k == "psql")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| "psql".into());
+    let read = Command::new(&psql)
+        .args(["-XAtq", &url, "-c", history])
+        .output()
+        .map_err(|e| format!("psql could not start: {e}"))?;
+    if !read.status.success() {
+        return Err(format!(
+            "the copy's migration history cannot be read (is it a copy of production?):\n{}",
+            String::from_utf8_lossy(&read.stderr).trim_end()
+        ));
+    }
+    let applied: Vec<String> = String::from_utf8_lossy(&read.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    // The migrations production has not run, by the ledger: where findings point and markers count.
+    let pending: Vec<(String, String)> = project::read(&head_dir, migrator)?
+        .files
+        .into_iter()
+        .filter(|f| !ran.contains(&f.id))
+        .map(|f| (f.path, String::from_utf8_lossy(&f.bytes).into_owned()))
+        .collect();
+    let (mut markers, mut bad_markers) = (Vec::new(), Vec::new());
+    for (path, text) in &pending {
+        let (m, bad) = contract::parse(path, text);
+        markers.extend(m);
+        bad_markers.extend(bad);
+    }
+    let marked_files = cfg
+        .contract_marker
+        .as_deref()
+        .map_or_else(Vec::new, |word| project_markers(&pending, word));
+
+    let reset = r.set_aside.is_some();
+    if reset {
+        db.set_aside()?;
+    }
+    let before = without_host_tables(db.snapshot()?);
+    let rows_before = project_keys(db.row_counts()?);
+    let values_before = project_keys(db.value_counts()?);
+    let identities_before = db.table_identities()?;
+    let privileges_before = db.privileges()?;
+    let storage_before = db.table_storage()?;
+    let (wal_before, table_bytes) = (db.wal_position()?, db.table_bytes()?);
+    db.watch_locks()?;
+    eprintln!("migate: migrating the copy to HEAD");
+    let started = std::time::Instant::now();
+    let out = kept.save("rehearsal-migrate", sh(&migrate, &head_dir, &migrate_env)?)?;
+    let took = started.elapsed();
+    let locks = db.locks_taken()?;
+    let wal_written = wal_before
+        .zip(db.wal_position()?)
+        .map(|(was, now)| now.saturating_sub(was));
+    let after = without_host_tables(db.snapshot()?);
+    let mut findings = Vec::new();
+    findings.extend(migate_core::lock::unguarded(&locks));
+    findings.extend(migate_core::lock::index_builds(&locks));
+    findings.extend(migate_core::wal::heavy(wal_written, table_bytes));
+    findings.extend(migate_core::rebuild::cascaded(
+        &identities_before,
+        &db.table_identities()?,
+        &before,
+        &after,
+        migrator.foreign_keys_off_for_rebuilds,
+    ));
+    if !out.status.success() {
+        findings.push(Finding::new(
+            "MG803",
+            Severity::Error,
+            "head migrations",
+            format!(
+                "the migrations fail on the copy of production, so they would fail at deploy.{}\n{}",
+                held_rows(&rows_before),
+                tail(&out)
+            ),
+        ));
+    }
+    let values_after = project_keys(db.value_counts()?);
+    let filled = values_after
+        .iter()
+        .filter(|(_, n)| **n > 0)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let changes = diff(&before, &after);
+    findings.extend(classify_with(&changes, &filled));
+    migate_core::diff::json_columns(&mut findings, &changes);
+    migate_core::index::uncovered(&mut findings, &changes, after.objects());
+    let columns_after = after
+        .objects()
+        .iter()
+        .filter(|o| o.kind() == Kind::Column)
+        .map(|o| {
+            format!(
+                "{}.{}.{}",
+                o.namespace,
+                o.parent.as_deref().unwrap_or_default(),
+                o.name
+            )
+        })
+        .collect();
+    findings.extend(migate_core::privilege::lost(
+        &privileges_before,
+        &db.privileges()?,
+        &columns_after,
+    ));
+    findings.extend(migate_core::rows::lost(
+        &rows_before,
+        &project_keys(db.row_counts()?),
+        &values_before,
+        &values_after,
+    ));
+    let zone_given = cfg
+        .settings
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("timezone"));
+    migate_core::rewrite::judge(
+        &mut findings,
+        &storage_before,
+        &db.table_storage()?,
+        &before,
+        &after,
+        zone_given,
+        &pending
+            .iter()
+            .filter(|(p, _)| p.ends_with(".sql"))
+            .flat_map(|(_, sql)| migate_core::emptied::dropped_by_name(sql))
+            .collect::<Vec<_>>(),
+    );
+    if reset {
+        db.put_back()?;
+    }
+    let engine = format!(
+        "{} {} (a copy of production)",
+        before.engine(),
+        before.engine_version().unwrap_or("(version unknown)")
+    );
+    let findings = finish(findings, &pending, &marked_files, markers, bad_markers);
+    drop(db);
+    drop(sandbox);
+    Ok(Rehearsed {
+        findings,
+        engine,
+        took,
+        applied,
+    })
+}
+
+/// A command's environment variables, by name.
+type Env = BTreeMap<String, String>;
+
+/// The environment of the project's commands, and of its migrate command, which also gets the migrator's run mode:
+/// migate's own variables only as far as `PASSED`, tools.toml and `pass_env` allow (an inherited connection URL could
+/// point at production), then the migrator's and the configuration's, with temp files kept in the run's folder.
+fn command_env(
+    cfg: &Sandbox,
+    migrator: &Migrator,
+    vars: &dyn Fn(&str) -> String,
+    run: &Path,
+) -> Result<(Env, Env), String> {
+    let mut env: BTreeMap<String, String> = std::env::vars()
+        .filter(|(k, _)| {
+            PASSED.contains(&k.as_str())
+                || PASSED_PREFIXES.iter().any(|p| k.starts_with(p))
+                || tools().pass_env.contains(k)
+                || tools()
+                    .pass_env_prefixes
+                    .iter()
+                    .any(|p| k.starts_with(p.as_str()))
+                || cfg.pass_env.contains(k)
+        })
+        .collect();
+    env.extend(
+        migrator
+            .migrate
+            .env
+            .iter()
+            .chain(&cfg.env)
+            .map(|(k, v)| (k.clone(), vars(v))),
+    );
+    // The project's own temp files (test runners, Wrangler) go in the run's folder, so its cleanup takes them too.
+    let scratch = run.join("tmp");
+    std::fs::create_dir_all(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+    for var in ["TMPDIR", "TEMP", "TMP"] {
+        env.insert(var.into(), scratch.to_string_lossy().into_owned());
+    }
+    // Tools that would write under HOME are pointed into the run (tools.toml); a value the configuration sets wins.
+    for (var, value) in &tools().env {
+        env.entry(var.clone()).or_insert_with(|| vars(value));
+    }
+    let mut migrate_env = env.clone();
+    migrate_env.extend(
+        migrator
+            .migrate
+            .migrate_env
+            .iter()
+            .chain(&cfg.env)
+            .map(|(k, v)| (k.clone(), vars(v))),
+    );
+    Ok((env, migrate_env))
 }
 
 /// Whether the database could be set aside for a test run; when not, the next run meets the rows this one left.

@@ -51,3 +51,17 @@ pub fn start(
 pub fn stop_left_behind(dir: &Path) {
     migate_engine_postgres::stop_left_server(dir);
 }
+
+/// A copy of production at `url` for a rehearsal, managed through `hooks` (PostgreSQL only).
+pub fn external(
+    dir: &Path,
+    url: &str,
+    hooks: migate_engine_postgres::Hooks,
+) -> Result<Box<dyn engine::Sandbox>, String> {
+    Ok(Box::new(migate_engine_postgres::Server::external(
+        dir,
+        url,
+        &tools().postgres_bin_dirs,
+        hooks,
+    )?))
+}
