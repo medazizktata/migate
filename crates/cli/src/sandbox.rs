@@ -693,7 +693,17 @@ pub fn run(
         &values_before,
         &values_after,
     ));
-    // Values overwritten in place, in the columns that kept their type (a new type's text differs by itself).
+    // Values overwritten in place, in the columns that kept their type (a new type's text differs by itself) and are
+    // not generated (their values follow their expression, MG208's subject, not data the running app wrote).
+    let generated = after.objects().iter().filter_map(|o| match &o.detail {
+        Detail::Column(c) if c.generated.is_some() => Some(format!(
+            "{}.{}.{}",
+            o.namespace,
+            o.parent.as_deref().unwrap_or_default(),
+            o.name
+        )),
+        _ => None,
+    });
     let retyped: BTreeSet<String> = changes
         .iter()
         .filter_map(|c| match c {
@@ -710,6 +720,7 @@ pub fn run(
             },
             _ => None,
         })
+        .chain(generated)
         .collect();
     let digests_after: BTreeMap<String, String> = db
         .value_digests()?

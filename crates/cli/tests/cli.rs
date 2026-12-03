@@ -5986,3 +5986,31 @@ fn postgres_a_container_a_dead_run_left_is_removed_by_the_next() {
         "the dead run's container is still there"
     );
 }
+
+#[test]
+fn postgres_a_generated_columns_new_values_are_not_overwritten_data() {
+    // A generated column's values follow its expression: a new expression changes them by design, and its source
+    // data stays (MG208 says the expression changed).
+    let first = "create table users (id serial primary key, email text not null, legacy text, name text, \
+                 lname text generated always as (lower(name)) stored);";
+    let r = pg_repo_from(
+        first,
+        "alter table users alter column lname set expression as (upper(name));",
+    );
+    r.write(
+        "old_app.sh",
+        "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into users (email, name) values ('a@b.c', 'Ann')\" -c \"select id, email from users\"\n",
+    );
+    r.git(&["checkout", "-q", "main"]);
+    r.write(
+        "old_app.sh",
+        "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into users (email, name) values ('a@b.c', 'Ann')\" -c \"select id, email from users\"\n",
+    );
+    r.commit("old app writes a name");
+    r.git(&["checkout", "-q", "pr"]);
+    r.git(&["merge", "-q", "--no-edit", "main"]);
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert!(!out.contains("MG106"), "{out}{err}");
+    assert!(out.contains("MG208"), "{out}{err}");
+    assert_ne!(code, 3, "{out}{err}");
+}
