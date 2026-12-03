@@ -60,7 +60,7 @@ test = "pnpm --filter api test:int"
 
 For PostgreSQL, migate starts a throwaway server from the machine's own Postgres (found on PATH, in the usual install
 folders, or at `MIGATE_PG_BIN`) and stops it when the run ends or is cancelled. Tested with PostgreSQL 15, 16, 17,
-18 and 19:
+18 and 19, the majors the PostgreSQL project supports (an older one, past its end of life, is not tested):
 
 ```toml
 [sandbox]

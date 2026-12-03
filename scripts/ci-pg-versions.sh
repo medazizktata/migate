@@ -8,7 +8,9 @@
 # PG_ROOT (default /usr/lib/postgresql) is where the versions are installed, one folder each.
 set -euo pipefail
 
-SUPPORTED=(15 16 17 18 19) # keep equal to the versions docs/product.md lists
+# The majors the PostgreSQL project itself supports (https://www.postgresql.org/support/versioning/): add one when it
+# ships, drop one after its final release (15: 11 Nov 2027). docs/product.md and the sandbox guide name the same.
+SUPPORTED=(15 16 17 18 19)
 root=${PG_ROOT:-/usr/lib/postgresql}
 
 image() {

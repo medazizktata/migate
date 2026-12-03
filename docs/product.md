@@ -239,7 +239,8 @@ planned before large-database support is claimed.
 | `migate check` with `[sandbox]`: migrate a throwaway SQLite or PostgreSQL database at base and HEAD, diff, run the base version's tests | built and tested (fresh mode; Rails needs the pre-boot mode, not built) |
 | Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested (MG105 needs rows, from `seed` or the base tests; MG107 reads SQL migration files only) |
 | A blind test drive on real Django, Rails, Drizzle, Prisma and D1 projects | done (`end-to-end-testing/2026-11-19-test-drive-1.md`); its findings are being fixed |
-| The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19 (partitions and extension objects skipped; an extension that owns a view stops a run that has a `test`, exit 3) |
+| The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19, the majors the PostgreSQL project supports, a window that follows its own
+end-of-life dates (partitions and extension objects skipped; an extension that owns a view stops a run that has a `test`, exit 3) |
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
 | `migate rehearse`: the pending migrations on a copy of production made by your commands, timed (PostgreSQL) | built and tested (end-to-end on a local server standing in for production) |
 | The pre-boot runner, the read-only production counts, PR comment | planned (backlog) |
