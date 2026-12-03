@@ -63,8 +63,8 @@ serving traffic, and does it match what production actually ran?**
    app breaks, the gate fails, and the pull request comment says which test and which change. *Built for SQLite and
    PostgreSQL, with the tests (not yet the models-and-queries fallback); the tests are first run on the old version's
    own database and on one with its tables dropped, so a run that never touched the database is reported as "not
-   checked"; the seeded database is copied first and put back after that run, so the run that judges the change starts
-   from the same rows. Limits: the "still-live version" is the commit `base` names (the branch the pull request merges
+   checked"; the rows that run writes stay for the migrations and the lost-data checks, and the seeded database,
+   copied first, is put back and migrated again so the run that judges the change starts from the seed alone. Limits: the "still-live version" is the commit `base` names (the branch the pull request merges
    into), one per run, and migate does not check that production runs it; the old app is a fresh process started after
    the migration. Planned: the pull request comment (today the end of the test output is shown), several live versions
    in one run, and the pre-boot mode Rails needs.*
@@ -160,8 +160,8 @@ planned before large-database support is claimed.
   planned.
 - **Honest output.** When it cannot check something (a test run that never touched the database, an object kind a reader
   cannot see), it says "not checked", never "fine". *Holds today for a run that failed or could not be judged (exit 3).
-  Not yet for a check that was never configured or had nothing to look at: no `[sandbox]`, no ledger, no seed rows
-  and a sandbox on another engine version than production's all exit 0.*
+  Not yet for a check that was never configured or had nothing to look at: no `[sandbox]`, no ledger, no row in any
+  table (an MG801 note) and a sandbox on another engine version than production's all exit 0.*
 - **Every rule earns its place.** Each rule has a case it must fail and one it must pass, and is shown failing by
   deliberate sabotage before it ships. *Holds per rule. Not yet per condition or per migration tool: the Rails path of
   MG212, for one, has no end-to-end test.*
@@ -233,7 +233,7 @@ planned before large-database support is claimed.
 | The schema diff and its breaking-change rules (drops, NOT NULL, narrowing, defaults, constraints, views, triggers, enums); `migate rules` lists every rule | built and tested in the core |
 | The live-use check for dropped columns (MG212): the base version's code searched with each migration tool's patterns | built and tested (the Rails rule has unit tests only, no end-to-end test) |
 | `migate check` with `[sandbox]`: migrate a throwaway SQLite or PostgreSQL database at base and HEAD, diff, run the base version's tests | built and tested (fresh mode; Rails needs the pre-boot mode, not built) |
-| Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested (MG105 needs seed rows; MG107 reads SQL migration files only) |
+| Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested (MG105 needs rows, from `seed` or the base tests; MG107 reads SQL migration files only) |
 | A blind test drive on real Django, Rails, Drizzle, Prisma and D1 projects | done (`end-to-end-testing/2026-11-19-test-drive-1.md`); its findings are being fixed |
 | The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19 (partitions and extension objects skipped; an extension that owns a view stops a run that has a `test`, exit 3) |
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
@@ -248,9 +248,11 @@ What an independent audit of commit `0633db7` found the built parts do not do. E
 promise; the tracker holds the full list and the fixes.
 
 - **Exit 0 is not "checked and safe".** Warnings exit 0, and so does a check that had nothing to look at (no
-  `[sandbox]`, no ledger, no seed rows). Read the summary line: it names the sandbox only when one ran.
-- **Lost data needs a seed, and a seed is not enough.** Without `seed` the lost-row and lost-value checks see empty
-  tables. With one, an `UPDATE ... WHERE` that overwrites every value with another value still passes.
+  `[sandbox]`, no ledger, no row in any table, which an MG801 note reports). Read the summary line: it names the
+  sandbox only when one ran.
+- **Lost data needs rows, and rows are not enough.** The lost-row and lost-value checks count what `seed` and the
+  base tests wrote; a suite that deletes its own rows leaves none. An `UPDATE ... WHERE` that overwrites every value
+  with another value still passes.
 - **A changed applied migration can pass as "comment-only" (MG007).** The reader that separates comments from code
   does not know PostgreSQL `E''` strings, SQLite `[x]` and backtick identifiers, non-breaking spaces, JavaScript regex
   literals, Ruby heredoc interpolation or Python indentation.

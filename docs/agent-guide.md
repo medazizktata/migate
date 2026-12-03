@@ -166,7 +166,7 @@ tell the user either way.*
 | A shared target directory | the end-to-end tests run `target/debug/migate`; another build replaced it mid-run | one build at a time per target directory; copy the binary before a long run (`corpus/run.py` stops if it changes) |
 | Tests that never used the database | a suite passed on any schema | migate's own emptied-database step (MG813); in your tests, assert the finding and the exit code, and run the control that must fail |
 | A reader failing towards "harmless" | an edit after a PostgreSQL `E''` string was read as a comment change | for every construct a reader handles, a twin test where the same edit follows an ordinary construct; when unsure, the stricter result (`AGENTS.md` rule 2) |
-| Exit 0 hiding "not checked" | no `[sandbox]`, no ledger, no seed: "0 error(s)", exit 0 | assert on what ran: the summary names the sandbox, JSON `sandbox` is not null, the finding you expect is present |
+| Exit 0 hiding "not checked" | no `[sandbox]`, no ledger, no rows (only an MG801 note): "0 error(s)", exit 0 | assert on what ran: the summary names the sandbox, JSON `sandbox` is not null, the finding you expect is present |
 | Truncated output | a conclusion about a set drawn from `head` or `tail` | count first (`wc -l`, `grep -c`); never pipe evidence through `head` |
 | A guard that never fires | a harness scored a stub that printed nothing wrong as "quiet" | point it at `/usr/bin/true` and at a stub printing `{"findings": []}`; both must be reported as failed runs |
 | A filter that hides the test | a subset run stayed green because the filter missed the test's name | list what a filter matched (`cargo test ... -- --list`) before trusting a green subset |
