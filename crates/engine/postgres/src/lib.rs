@@ -896,6 +896,19 @@ impl engine::Database for Db<'_> {
             bin,
             &admin,
             &format!("alter database {ASIDE} rename to {}", quoted(name)),
+        )?;
+        // Roles belong to the server, not the database, so the copy brings none back: drop those made since it was
+        // taken (object ids come from one server-wide counter), or migrating again fails on CREATE ROLE. They can
+        // only own objects in the database just dropped.
+        let name = name.replace('\'', "''");
+        psql(
+            bin,
+            &admin,
+            &format!(
+                "do $$ declare r text; begin for r in select rolname from pg_roles where oid > \
+                 (select oid from pg_database where datname = '{name}') loop \
+                 execute format('drop role %I', r); end loop; end $$"
+            ),
         )
         .map(|_| ())
     }
