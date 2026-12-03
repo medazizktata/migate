@@ -308,16 +308,23 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
     // Production has run what the ledger records, and will have run what the base branch holds by the time this change
     // ships; without a ledger the base branch alone still shows a migration merged from an old branch.
     let at_base = project::migrations_at(&s.root, &s.base, &s.migrator)?;
+    // A migration production ran keeps the version it ran under: the base's, not one this change moved it to (a
+    // Drizzle journal time moved later would otherwise hide that Drizzle runs it again).
+    let base_version: BTreeMap<&str, &str> = at_base
+        .iter()
+        .map(|m| (m.id.as_str(), m.version.as_str()))
+        .collect();
     let applied: Vec<order::Ran> = base
         .keys()
         .chain(head.keys())
         .map(|id| {
-            let version = version_of
+            let version = base_version
                 .get(id.as_str())
+                .or_else(|| version_of.get(id.as_str()))
                 .map_or(id.clone(), |v| (*v).to_string());
             (id.clone(), version)
         })
-        .chain(at_base.into_iter().map(|m| (m.id, m.version)))
+        .chain(at_base.iter().map(|m| (m.id.clone(), m.version.clone())))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(|(id, version)| order::Ran {

@@ -373,6 +373,45 @@ fn mg004_an_older_migration_is_an_error_where_drizzle_would_skip_it() {
 }
 
 #[test]
+fn an_applied_drizzle_migration_whose_time_moved_later_runs_again() {
+    // Drizzle runs a migration whose journal time is past the last one run: an applied one moved later runs twice.
+    let r = Repo::new();
+    let journal = |entries: &[(&str, u64)]| {
+        let list: Vec<String> = entries
+            .iter()
+            .map(|(tag, when)| {
+                format!(
+                    r#"{{"idx":0,"version":"6","when":{when},"tag":"{tag}","breakpoints":true}}"#
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"version":"7","dialect":"sqlite","entries":[{}]}}"#,
+            list.join(",")
+        )
+    };
+    r.write("drizzle/0000_init.sql", "CREATE TABLE a (id integer);\n");
+    r.write("drizzle/0001_b.sql", "ALTER TABLE a ADD b integer;\n");
+    r.write(
+        "drizzle/meta/_journal.json",
+        &journal(&[("0000_init", 1000), ("0001_b", 2000)]),
+    );
+    assert!(
+        r.record("drizzle", &["0000_init", "0001_b"])
+            .status
+            .success()
+    );
+    r.commit("base");
+    r.write(
+        "drizzle/meta/_journal.json",
+        &journal(&[("0000_init", 1000), ("0001_b", 9000)]),
+    );
+    let (code, out, _) = r.check("drizzle");
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("0001_b"), "{out}");
+}
+
+#[test]
 fn mg006_duplicate_versions_by_migrator() {
     let r = Repo::new();
     r.write("migrations/0001_init.sql", "CREATE TABLE a (id integer);\n");
