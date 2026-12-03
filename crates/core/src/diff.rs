@@ -169,6 +169,22 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
                 f.message.push_str(&hint);
             }
         }
+        // A type that holds another kind of value (a number now text): the running app's typed reads and writes may
+        // break, whatever the database converts.
+        if let Change::Changed { base, head } = change
+            && let (Detail::Column(a), Detail::Column(b)) = (&base.detail, &head.detail)
+            && kind_of(a.data_type.family) != kind_of(b.data_type.family)
+        {
+            for f in out[start..]
+                .iter_mut()
+                .filter(|f| f.rule == "MG206" && f.message.starts_with("type changed"))
+            {
+                f.severity = Severity::Error;
+                f.message.push_str(
+                    ": another kind of value, so the running app's typed reads and writes may break",
+                );
+            }
+        }
         // A first default on a nullable column: the running app's inserts that leave it out store a value where they
         // stored NULL. Nothing it sends is refused, so it asks for a look rather than failing the check.
         if let Change::Changed { base, head } = change
@@ -248,6 +264,22 @@ pub fn classify_with(changes: &[Change], filled: &BTreeSet<String>) -> Vec<Findi
                 f.message.push_str(
                     ": the running app may rely on it to refuse a row whose reference is missing, or to delete or \
                      update rows along with the one they reference",
+                );
+            }
+        }
+        if let Change::Dropped(o) = change
+            && let Detail::PrimaryKey { columns } | Detail::Unique { columns, .. } = &o.detail
+            && !columns.iter().any(|c| column_dropped(o, c, changes))
+            && !changes.iter().any(|c| {
+                matches!(c, Change::Added(a) if a.namespace == o.namespace && a.parent == o.parent
+                    && a.detail == o.detail)
+            })
+        {
+            for f in &mut out[start..] {
+                f.severity = Severity::Warning;
+                f.message.push_str(
+                    ": the running app may rely on it: an upsert on these columns (ON CONFLICT) fails without it, \
+                     and duplicates can now be written",
                 );
             }
         }
@@ -890,6 +922,17 @@ fn same_type(a: &DataType, b: &DataType) -> bool {
     };
     (a.family, a.length, a.precision, a.scale) == (b.family, b.length, b.precision, b.scale)
         && squash(&a.raw) == squash(&b.raw)
+}
+
+/// The kind of value a type family holds, for telling a widening (integer to bigint, date to timestamp) from a change
+/// of kind (a number to text). Families with no kin are their own kind.
+fn kind_of(f: TypeFamily) -> TypeFamily {
+    use TypeFamily::*;
+    match f {
+        Integer | Decimal | Float => Integer,
+        Date | Time | Timestamp => Timestamp,
+        other => other,
+    }
 }
 
 /// Whether some value of type `a` may not fit in type `b`.
@@ -1822,6 +1865,82 @@ mod tests {
         assert_eq!(severities(keyed.clone(), column_gone), [Severity::Note]);
         let renamed = with(base_objects(), on_t("t_a_ref", fk("CASCADE")));
         assert_eq!(severities(keyed, renamed), [Severity::Note]);
+    }
+
+    #[test]
+    fn a_type_change_to_another_kind_of_value_is_an_error() {
+        let level = |from: DataType, to: DataType| {
+            let col = |t: DataType| column("p", 3, t, true, None);
+            let (b, h) = (
+                snap(with(base_objects(), col(from))),
+                snap(with(base_objects(), col(to))),
+            );
+            classify(&diff(&b, &h))
+                .into_iter()
+                .filter(|f| f.rule == "MG206")
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
+        };
+        let int = || ty("integer", TypeFamily::Integer, None, None, None);
+        // A number becoming text: typed clients that read a number now get a string.
+        assert_eq!(
+            level(int(), ty("text", TypeFamily::Text, None, None, None)),
+            [Severity::Error]
+        );
+        // A wider number stays a number: a warning, as before.
+        assert_eq!(
+            level(int(), ty("bigint", TypeFamily::Integer, None, None, None)),
+            [Severity::Warning]
+        );
+        assert_eq!(
+            level(int(), ty("numeric", TypeFamily::Decimal, None, None, None)),
+            [Severity::Warning]
+        );
+        assert_eq!(
+            level(
+                ty("date", TypeFamily::Date, None, None, None),
+                ty("timestamp", TypeFamily::Timestamp, None, None, None)
+            ),
+            [Severity::Warning]
+        );
+    }
+
+    #[test]
+    fn a_dropped_primary_or_unique_key_is_a_warning_unless_its_column_goes_or_it_comes_back() {
+        // The running app's upsert (ON CONFLICT on the key) fails without it, and duplicates can now be written.
+        let severities = |base: Vec<Object>, head: Vec<Object>| {
+            let (b, h) = (snap(base), snap(head));
+            classify(&diff(&b, &h))
+                .into_iter()
+                .filter(|f| f.rule == "MG304")
+                .map(|f| f.severity)
+                .collect::<Vec<_>>()
+        };
+        for key in [
+            Detail::PrimaryKey {
+                columns: vec!["a".into()],
+            },
+            Detail::Unique {
+                columns: vec!["a".into()],
+                nulls_not_distinct: false,
+            },
+        ] {
+            let keyed = with(base_objects(), on_t("t_key", key.clone()));
+            assert_eq!(
+                severities(keyed.clone(), base_objects()),
+                [Severity::Warning],
+                "{key:?}"
+            );
+            let mut column_gone = base_objects();
+            column_gone.retain(|o| o.name != "a");
+            assert_eq!(
+                severities(keyed.clone(), column_gone),
+                [Severity::Note],
+                "{key:?}"
+            );
+            let renamed = with(base_objects(), on_t("t_key_2", key.clone()));
+            assert_eq!(severities(keyed, renamed), [Severity::Note], "{key:?}");
+        }
     }
 
     #[test]

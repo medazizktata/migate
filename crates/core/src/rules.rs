@@ -254,7 +254,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG304",
         name: "drop-constraint",
-        description: "A constraint was dropped. Not a breaking change, but data it used to guard can now go wrong. A warning for a foreign key, unless its column is dropped too or the same key is added back: the running app may rely on it to refuse a row whose reference is missing, or to cascade a delete or update.",
+        description: "A constraint was dropped. Not a breaking change, but data it used to guard can now go wrong. A warning for a foreign key, a primary key or a unique constraint, unless its column is dropped too or the same key is added back: the running app may rely on it to refuse a row whose reference is missing, to cascade a delete or update, or to resolve an upsert (ON CONFLICT).",
         axes: "",
     },
     Rule {
