@@ -109,20 +109,27 @@ struct Statement {
 
 impl Statement {
     fn new(text: &str) -> Statement {
-        fn open(toks: Vec<Tok>, out: &mut Vec<Tok>) {
-            for t in toks {
-                if let Tok::Group(inner) = t {
-                    out.push(Tok::Punct('('));
-                    open(tokens(&inner), out);
-                    out.push(Tok::Punct(')'));
-                } else {
-                    out.push(t);
+        // Iterative, so deep nesting cannot overflow the stack. shortcut: groups deeper than MAX_DEPTH stay closed
+        // (each level is tokenized again, so depth costs quadratic time); no real migration nests that deep.
+        const MAX_DEPTH: usize = 1000;
+        let top = tokens(text);
+        let mut flat = Vec::new();
+        let mut stack = vec![top.clone().into_iter()];
+        while let Some(level) = stack.last_mut() {
+            match level.next() {
+                Some(Tok::Group(inner)) if stack.len() <= MAX_DEPTH => {
+                    flat.push(Tok::Punct('('));
+                    stack.push(tokens(&inner).into_iter());
+                }
+                Some(t) => flat.push(t),
+                None => {
+                    stack.pop();
+                    if !stack.is_empty() {
+                        flat.push(Tok::Punct(')'));
+                    }
                 }
             }
         }
-        let top = tokens(text);
-        let mut flat = Vec::new();
-        open(top.clone(), &mut flat);
         Statement { top, flat }
     }
 
@@ -462,5 +469,17 @@ DROP TABLE IF EXISTS old;";
             found(sql, "3.20"),
             [(5, "ALTER TABLE ... DROP COLUMN"), (8, "RETURNING")]
         );
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    #[test]
+    fn deep_nesting_returns() {
+        // 50,000 nested parentheses overflowed the stack (an audit's finding, with target_version set).
+        let deep = format!("SELECT {}1{};", "(".repeat(50_000), ")".repeat(50_000));
+        assert_eq!(newer_than(&deep, version_number("3.20").unwrap()), vec![]);
     }
 }
