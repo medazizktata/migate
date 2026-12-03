@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **MySQL engine (8.4):** `engine = "mysql"` under `[sandbox]` runs the check on a throwaway MySQL server in a
+  container (`mysql:8.4`, or the `image` you name) through `docker`, with no MySQL installed: the schema diff and its
+  rules, the base version's tests, lost rows and values, and privileges (MG211). `{url}` connects as root and
+  `{mysql}` is the server's own client. An MG801 note says on every MySQL run what is not checked there: lock waits
+  (MG411, MG414), rewrites (MG412), the binary log (MG413), prepared statements (MG814) and transaction ends (MG807,
+  MG808). dbmate's command drops `?sslmode=disable` on MySQL, and Django's history query uses `CONCAT` there.
 - **`migate rehearse`** (PostgreSQL, at release): the pending migrations on a copy of production your own commands
   make (`[rehearsal]`), timed; MG803 on production's rows, rows and values lost, the copy's history against the
   repository. An unmasked copy needs a recorded `unmasked_reason`. The copy is removed after the run, on an

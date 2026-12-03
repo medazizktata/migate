@@ -102,6 +102,56 @@ the catalog as the image's superuser (its `POSTGRES_USER`); `{url}` connects as 
 (`supabase/postgres`) makes a non-superuser, as production does. `psql` is still the machine's own. Tested with the
 official `postgres` image; Supabase's image is not tested yet.
 
+## MySQL
+
+For MySQL, migate starts a throwaway server in a container, from `mysql:8.4` unless `image` names another, through
+the `docker` command (podman, Colima and OrbStack provide one). It pulls the image if it is missing, and removes the
+container when the run ends, is cancelled, passes its time limit, or, for a run killed outright, when the next run
+starts. Every query, migate's own and `{mysql}`, runs through the container's own client, so the machine needs no
+MySQL install. Tested with the official `mysql:8.4` image; a run on a small project takes about ten seconds, most of
+it the server starting.
+
+```toml
+[sandbox]
+engine = "mysql"
+image = "mysql:8.4"                  # optional: production's version (this one when unset)
+env = { DATABASE_URL = "{url}" }     # mysql://root:<password>@127.0.0.1:<free port>/migate
+test = "pnpm test"
+```
+
+`{url}` connects as `root` to the `migate` database. `{mysql}` is the server's own client, run in its container and
+connected to that database: pipe SQL into it, or add `--execute="..."`, for a seed or a migrate script of your own.
+Findings name objects by database: `migate.users.email`.
+
+What the MySQL engine reads and what it does not:
+
+- **Read:** every database the migrations make, from `information_schema`: tables, columns (types in families, sizes,
+  defaults with `ON UPDATE`, generated columns, `AUTO_INCREMENT`, collations), primary keys, unique keys, indexes (a
+  prefix such as `email(10)` or a functional part is an expression), checks (`NOT ENFORCED` ones as not validated),
+  foreign keys, views, triggers and routines. An `ENUM` or `SET` column's values are an enum named after the column
+  (`migate.users.status`), so a removed value is MG601 and an added one MG605, beside MG206 for the column's type.
+- **Reported as not checked (MG801) when the migrations change them:** events, an invisible index, a table on another
+  engine than InnoDB or with options (partitioning, a row format), its partitions, a database's character set, and
+  `ON UPDATE` on a column without a default.
+- **Not checked on MySQL, which an MG801 note says on every run:** lock waits and index builds that block writes
+  (MG411, MG414), table rewrites (MG412; MG206 and MG208 stay warnings), the binary log the migrations write (MG413),
+  statements a running app keeps prepared (MG814), and a migration that ends its tool's transaction (MG807, MG808):
+  MySQL commits each DDL statement on its own, so a migration that fails partway stays partly applied whatever the
+  tool does. Which online-DDL algorithm (`INSTANT`, `INPLACE`, `COPY`) a change takes is not hinted.
+- **Privileges (MG211):** grants on databases, tables and columns; a table counts the grants on its database and on
+  every database. Not compared: grants on routines, wildcard database names, and privileges an account holds through
+  a role (the role's own are compared, under the role's name).
+- **`target_version`** (`"8.0"`) is compared with the image's version: another version is MG806, naming the image to
+  set. There is no syntax check (MG701); run production's image instead.
+- **Not supported:** `settings` (refused, exit 3), `migate rehearse`, MariaDB, and a MySQL server installed on the
+  machine. MySQL has no publications, so the replication rules (MG213, MG214, MG218) never apply.
+
+The bundled migration tools that run on MySQL keep their command, except dbmate, whose MySQL driver refuses the
+`?sslmode=disable` its PostgreSQL command adds: on MySQL it runs `dbmate --url "{url}" up`. Django's history is read
+with `CONCAT`, as MySQL reads `||` as OR. These were tested end to end with stand-in commands (a script, and a stand-in
+dbmate that refuses `sslmode` as the real driver does); Prisma, Drizzle, Rails, Django and dbmate themselves have not
+been run on MySQL here yet.
+
 ## Production's engine version
 
 Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,

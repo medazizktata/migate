@@ -7,7 +7,8 @@ the migration tool, database and hosting you already use.
 Status (2026-12-02): partly built; 0.1.0 published 2026-11-25 (`CHANGELOG.md`). Built and tested on SQLite and PostgreSQL:
 the migration record and order checks, the throwaway-database run, the old app's tests against the new schema, the
 schema comparison (with changes it cannot model named as not checked), the live-use check for dropped columns,
-lost-row and lost-value counts, and, at release, the comparison with production's migration history. Each capability
+lost-row and lost-value counts, and, at release, the comparison with production's migration history. The
+throwaway-database run is also built on MySQL 8.4, with limits ("Where it stands"). Each capability
 below is marked **built** or **planned**, and a built one states its **limit** where an independent audit of
 2026-12-02 found one; "Where it stands" and "Known limits" at the end have the detail.
 
@@ -158,7 +159,8 @@ planned before large-database support is claimed.
 - **It guards your migration tool; it does not replace it.** You keep Prisma, Drizzle, Payload, Rails, Django, Flyway or
   whatever you use; migate runs your own command.
 - **Any database, any host.** Support is a plug-in per database and per host, not a promise for one platform. SQLite
-  (including Cloudflare D1) and PostgreSQL come first; MySQL/MariaDB and SQL Server follow.
+  (including Cloudflare D1) and PostgreSQL come first; MySQL 8.4 follows (built, with limits); MariaDB and SQL Server
+  after.
 - **Free, offline, no account.** One binary, Apache-2.0. Your schema and data never leave your machines. No paid tier is
   planned.
 - **Honest output.** When it cannot check something (a test run that never touched the database, an object kind a reader
@@ -173,7 +175,7 @@ planned before large-database support is claimed.
 
 - **Not a migration tool:** it never writes migrations or changes how yours run.
 - **Not a lock linter:** most migration incidents are locks and timeouts on large tables. migate checks that migrations
-  set a lock timeout (PostgreSQL today, MySQL with its engine) and imports findings from Squawk rather than
+  set a lock timeout (PostgreSQL; not yet on MySQL, where an MG801 note says so) and imports findings from Squawk rather than
   re-implementing them; using production row estimates is planned. It does not promise zero-lock migrations.
 - **Not a zero-downtime executor:** tools like pgroll perform expand/contract for you; migate checks that you did it.
 - **Not a backup or rollback tool:** printing the restore point and the exact restore command at release is planned;
@@ -194,8 +196,8 @@ planned before large-database support is claimed.
 
 ## Supported first
 
-- **Databases:** SQLite (including Cloudflare D1), then PostgreSQL, both in the first release; MySQL/MariaDB and SQL
-  Server after.
+- **Databases:** SQLite (including Cloudflare D1), then PostgreSQL, both in the first release; MySQL 8.4 built since,
+  with limits; MariaDB and SQL Server after.
 - **Migration tools:** Payload, Prisma, Drizzle, Wrangler D1, Rails, Django. Each is a short data file, so adding one is
   usually a file, not code.
 - **CI:** any CI that can run a binary; a GitHub Action, SARIF for GitHub code scanning, and one pull request comment
@@ -223,7 +225,8 @@ planned before large-database support is claimed.
   migate falls back to the schema check and says so (an MG810 note); model probes are planned.
 - **Rails needs a special run** (the old app booted before the migration), which no test runner does out of the box.
 - **One maintainer, many integrations.** Keeping migration tools as data files and the core small is the defence.
-- **Only partly tested so far:** MySQL, SQL Server, production D1, real CI runners and large databases.
+- **Only partly tested so far:** MySQL (8.4, with stand-in migrate commands; no real migration tool run on it yet),
+  SQL Server, production D1, real CI runners and large databases.
 
 ## Where it stands (2026-12-02)
 
@@ -236,11 +239,12 @@ planned before large-database support is claimed.
 | The SQLite schema reader (and a throwaway SQLite database), producing the shared schema model | built and tested; several database files and deferrable foreign keys included |
 | The schema diff and its breaking-change rules (drops, NOT NULL, narrowing, defaults, constraints, views, triggers, enums); `migate rules` lists every rule | built and tested in the core |
 | The live-use check for dropped columns (MG212): the base version's code searched with each migration tool's patterns | built and tested (the Rails rule has unit tests only, no end-to-end test) |
-| `migate check` with `[sandbox]`: migrate a throwaway SQLite or PostgreSQL database at base and HEAD, diff, run the base version's tests | built and tested (fresh mode; Rails needs the pre-boot mode, not built) |
+| `migate check` with `[sandbox]`: migrate a throwaway SQLite, PostgreSQL or MySQL database at base and HEAD, diff, run the base version's tests | built and tested (fresh mode; Rails needs the pre-boot mode, not built) |
 | Test runs proven to use the database (MG813); rows lost by the migrations (MG105), or emptied outright in their text (MG107) | built and tested (MG105 needs rows, from `seed` or the base tests; MG107 reads SQL migration files only) |
 | A blind test drive on real Django, Rails, Drizzle, Prisma and D1 projects | done (`end-to-end-testing/2026-11-19-test-drive-1.md`); its findings are being fixed |
 | The PostgreSQL engine: a throwaway local server per run and a catalog reader, behind an engine plug-in interface | built and tested on PostgreSQL 15 to 19, the majors the PostgreSQL project supports, a window that follows its own
 end-of-life dates (partitions and extension objects skipped; an extension that owns a view stops a run that has a `test`, exit 3) |
+| The MySQL engine: a throwaway server per run from an image (`mysql:8.4` by default) through `docker`, read through the container's own client, and an `information_schema` reader | built and tested on the official `mysql:8.4` image with stand-in migrate commands (`docs/guides/sandbox.md`, "MySQL"); limited: lock waits, rewrites, the binary log, prepared statements and transaction rules are not checked (an MG801 note says so on every run), no `target_version` syntax check, no `rehearse`, no MariaDB |
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
 | `migate rehearse`: the pending migrations on a copy of production made by your commands, timed (PostgreSQL) | built and tested (end-to-end on a local server standing in for production) |
 | The pre-boot runner, the read-only production counts, PR comment | planned (backlog) |
@@ -260,8 +264,9 @@ a limit to plan around, not a promise; the tracker holds the full list and the f
   wrote; a suite that deletes its own rows leaves none, which an MG801 note says. `migate rehearse` runs on
   production's own rows, without the overwritten-value check.
 - **`target_version` is partial.** On SQLite it checks a fixed list of newer constructs, not every one. On PostgreSQL
-  there is no syntax check: the run must happen on production's major, and `MIGATE_PG_BIN` overrides that choice.
-- **Locks, rewrites and replica lag are warnings**, and the lock watch does not see an explicit `LOCK TABLE` or, before
+  there is no syntax check: the run must happen on production's major, and `MIGATE_PG_BIN` overrides that choice. On
+  MySQL there is none either: the run must use production's image (`image`).
+- **Locks, rewrites and replica lag are warnings** (not checked at all on MySQL), and the lock watch does not see an explicit `LOCK TABLE` or, before
   PostgreSQL 17, a `REINDEX`.
 - **Processes a project's command leaves running are not stopped** after a successful run (one that keeps the
   command's output open is, after five seconds). After `kill -9`, the next sandbox run in the same `TMPDIR` removes

@@ -113,4 +113,6 @@ schema diff reports itself (`ban-drop-column`, `renaming-column`, `adding-requir
 policy, a domain, an exclusion constraint, a partition and the like) is named as not checked (MG801): only the base
 version's tests judged it. Not even they judge row-level security: they connect as the sandbox's superuser, which no
 policy restricts, unless they switch to another role. A new index that is not unique, on a materialized view or with
-`INCLUDE` columns, is only a note: it cannot break the running app.
+`INCLUDE` columns, is only a note: it cannot break the running app. On MySQL, an MG801 note on every run names the checks
+that engine does not do yet (locks, rewrites, the binary log, prepared statements, transaction ends; the sandbox guide's
+MySQL section has the list).
