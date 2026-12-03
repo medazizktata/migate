@@ -31,10 +31,18 @@ This puts `migate` in `~/.cargo/bin`. Each GitHub release also carries a Linux b
 ## Usage
 
 ```sh
+migate init                                          # once: a first migate.toml from what the repository shows
 migate check --migrator drizzle --base origin/main   # in CI, on every pull request
 migate ledger record <migration-id>                  # after production ran it; also names the deployed commit
 migate history --history-command "<cmd>"             # at release: production's history against the repo
 ```
+
+`migate init` finds the migration tool from the repository's migration files (a file such as `supabase/config.toml`
+decides between tools whose files look alike), the base branch, the engine when the tool's configuration names one,
+and the install and test commands from the lockfile and `package.json`, Rails or Django. At a terminal it asks for
+each value with what it found as the default; in CI, for a coding agent (found from variables such as `AI_AGENT` or
+`CLAUDECODE`), with `--yes` or without a terminal it asks nothing, takes the flags (`--migrator`, `--engine`,
+`--test`, ...) and, for an agent, answers in JSON. It never replaces a `migate.toml` without `--force`.
 
 Without configuration, `migate check` checks the migration files against the ledger and the order rules, with no
 database. To run the primary check, add a `[sandbox]` section to `migate.toml`:

@@ -2,6 +2,8 @@ id = "drizzle"
 name = "Drizzle Kit (stable 0.x)"
 # Order comes from meta/_journal.json: each entry's `when` (milliseconds) is what __drizzle_migrations.created_at stores.
 path_pattern = '(?:^|/)meta/_journal\.json$'
+# Files that show a project uses this tool (`migate init`).
+markers = ["drizzle.config.ts", "drizzle.config.js", "drizzle.config.mjs", "drizzle.config.mts", "drizzle.config.cjs", "drizzle.config.json"]
 order = "timestamp-prefix"
 # Stable Drizzle applies only migrations newer than the last created_at, so an older one is skipped forever
 # (drizzle-orm src/sqlite-core/dialect.ts; drizzle-orm#5316). Drizzle v1 allows out-of-order and needs its own file.

@@ -151,7 +151,7 @@ pub fn migrations_at(
 }
 
 /// Paths relative to `root`: tracked files, and untracked ones git does not ignore.
-fn git_files(root: &Path) -> Result<Vec<String>, String> {
+pub fn git_files(root: &Path) -> Result<Vec<String>, String> {
     let out = crate::git::git(
         root,
         &[

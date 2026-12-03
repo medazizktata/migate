@@ -221,6 +221,9 @@ struct Def {
     migrate: Migrate,
     references: Option<ReferencesDef>,
     transaction: Option<TransactionDef>,
+    #[serde(default)]
+    markers: Vec<String>,
+    engine: Option<String>,
 }
 
 /// Where the base version's code says it uses a column (MG212), for an ORM that keeps that knowledge in code.
@@ -299,6 +302,11 @@ pub struct Migrator {
     pub migrate: Migrate,
     /// The tool rebuilds a table only with foreign keys really off, so a rebuild cannot cascade (MG104 stays quiet).
     pub foreign_keys_off_for_rebuilds: bool,
+    /// Files whose presence says a project uses this tool (`supabase/config.toml`), as paths relative to any folder:
+    /// `migate init` uses them to choose between tools whose migration files look alike.
+    pub markers: Vec<String>,
+    /// The one engine the tool runs on, when it has only one (`postgres` for Supabase, `sqlite` for Wrangler D1).
+    pub engine: Option<String>,
     pattern: Regex,
     references: Option<References>,
     /// The one folder (relative to the project, no trailing `/`) whose files count, when the project names it.
@@ -428,6 +436,8 @@ impl Migrator {
             history: d.history,
             migrate: d.migrate,
             foreign_keys_off_for_rebuilds: d.foreign_keys_off_for_rebuilds,
+            markers: d.markers,
+            engine: d.engine,
             pattern,
             references,
             dir: None,

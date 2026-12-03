@@ -4,6 +4,9 @@ name = "Supabase CLI migrations"
 # other names with a warning. supabase_migrations.schema_migrations stores the version. The CLI orders versions as
 # text (CLI 2.121: with 7 applied, 60000000000000 needs --include-all), the same as by number while all have 14 digits.
 path_pattern = '(?:^|/)supabase/migrations/(?P<id>(?P<version>\d+)_[^/]+)\.sql$'
+# Files that show a project uses this tool (`migate init`).
+markers = ["supabase/config.toml"]
+engine = "postgres"
 order = "lexical"
 # `supabase migration up` applies a pending migration older than the last one applied only with --include-all
 # ("Include all migrations not found on remote history table", CLI 2.121 help); a project whose release uses that

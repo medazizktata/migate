@@ -6476,3 +6476,282 @@ done
         "{called}"
     );
 }
+
+/// `migate init` in `r` with `stdin` as the answers, outside any agent or CI: (exit code, stdout, stderr).
+fn init(r: &Repo, args: &[&str], env: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
+    use std::io::Write as _;
+    let mut c = Command::new(env!("CARGO_BIN_EXE_migate"));
+    c.current_dir(&r.dir)
+        .arg("init")
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    for v in [
+        "CI",
+        "AI_AGENT",
+        "CLAUDECODE",
+        "CLAUDE_CODE",
+        "CURSOR_AGENT",
+        "CURSOR_TRACE_ID",
+        "GEMINI_CLI",
+        "CODEX_SANDBOX",
+        "CODEX_CI",
+        "CODEX_THREAD_ID",
+        "OPENCODE_CLIENT",
+        "AUGMENT_AGENT",
+        "ANTIGRAVITY_AGENT",
+        "REPL_ID",
+        "COPILOT_MODEL",
+    ] {
+        c.env_remove(v);
+    }
+    c.envs(env.iter().copied());
+    let mut child = c.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// A Supabase project (its migrations also fit dbmate's pattern) with pnpm and a test script.
+fn supabase_project(marked: bool) -> Repo {
+    let r = Repo::new();
+    r.write(
+        "supabase/migrations/20260101000000_init.sql",
+        "create table t (id int);\n",
+    );
+    if marked {
+        r.write("supabase/config.toml", "project_id = \"app\"\n");
+    }
+    r.write(
+        "package.json",
+        "{\"scripts\": {\"test\": \"vitest run\"}}\n",
+    );
+    r.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    r.commit("base");
+    r
+}
+
+#[test]
+fn init_writes_what_the_repository_shows_without_asking() {
+    let r = supabase_project(true);
+    let (code, out, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 0, "{out}{err}");
+    // The marker file decides between Supabase and dbmate, whose pattern fits the same files.
+    assert_eq!(
+        r.read("migate.toml")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        "migrator = \"supabase\"\nbase = \"main\"\n\n[sandbox]\nengine = \"postgres\"\n\
+         setup = \"pnpm install --frozen-lockfile\"\ntest = \"pnpm test\""
+    );
+    assert!(
+        out.contains("migate ledger record --all") && out.contains("migate check"),
+        "{out}"
+    );
+    assert!(err.is_empty(), "nothing is asked: {err}");
+    // What it wrote is what migate reads: the next step it names takes the tool from the file.
+    let out = r.migate(&["ledger", "record", "--all"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(r.read("migate-ledger.json").contains("20260101000000_init"));
+}
+
+#[test]
+fn init_without_a_way_to_tell_the_tool_asks_for_the_flag() {
+    let r = supabase_project(false);
+    let (code, out, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(
+        err.contains("supabase") && err.contains("dbmate") && err.contains("--migrator"),
+        "{err}"
+    );
+    assert!(!r.dir.join("migate.toml").exists());
+    let (code, _, err) = init(
+        &r,
+        &["--yes", "--migrator", "dbmate", "--engine", "none"],
+        &[],
+        "",
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        r.read("migate.toml").contains("migrator = \"dbmate\"")
+            && !r.read("migate.toml").contains("[sandbox]")
+    );
+    let empty = Repo::new();
+    empty.write("README.md", "x\n");
+    empty.commit("base");
+    let (code, _, err) = init(&empty, &["--yes"], &[], "");
+    assert_eq!(code, 3);
+    assert!(
+        err.contains("no migrations") && err.contains("--migrator"),
+        "{err}"
+    );
+}
+
+#[test]
+fn init_never_replaces_a_config_unless_told() {
+    let r = supabase_project(true);
+    r.write("migate.toml", "migrator = \"rails\"\n");
+    let (code, _, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 3);
+    assert!(err.contains("--force"), "{err}");
+    assert_eq!(r.read("migate.toml"), "migrator = \"rails\"\n");
+    // Asked at the terminal, Enter keeps it.
+    let (code, _, _) = init(&r, &["--interactive"], &[], "\n");
+    assert_eq!(code, 3);
+    assert_eq!(r.read("migate.toml"), "migrator = \"rails\"\n");
+    let (code, _, err) = init(&r, &["--yes", "--force"], &[], "");
+    assert_eq!(code, 0, "{err}");
+    assert!(r.read("migate.toml").contains("migrator = \"supabase\""));
+}
+
+#[test]
+fn init_asks_each_question_with_what_it_found_as_the_default() {
+    let r = rails();
+    // Migrator: Enter takes rails; base: Enter takes main; engine, variable, no setup, tests.
+    let (code, out, err) = init(
+        &r,
+        &["--interactive"],
+        &[],
+        "\n\npostgres\nMY_DB_URL\n-\nbin/rails test\n",
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains("Migration tool") && err.contains("[rails]") && err.contains("[main]"),
+        "{err}"
+    );
+    let toml = r.read("migate.toml");
+    assert!(toml.contains("migrator = \"rails\""), "{toml}");
+    assert!(toml.contains("env = { MY_DB_URL = \"{url}\" }"), "{toml}");
+    assert!(
+        toml.contains("test = \"bin/rails test\"") && !toml.contains("setup"),
+        "{toml}"
+    );
+    // A name that is no variable is refused, and nothing is written.
+    let (code, _, err) = init(
+        &r,
+        &["--interactive", "--force"],
+        &[],
+        "\n\npostgres\nnot a name\n",
+    );
+    assert_eq!(code, 3);
+    assert!(err.contains("not a variable name"), "{err}");
+    assert!(toml == r.read("migate.toml"));
+}
+
+#[test]
+fn init_for_an_agent_asks_nothing_and_answers_in_json() {
+    let r = supabase_project(true);
+    let (code, out, err) = init(&r, &[], &[("AI_AGENT", "some-agent")], "rails\n");
+    assert_eq!(code, 0, "{out}{err}");
+    let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["migrator"], "supabase");
+    assert_eq!(doc["engine"], "postgres");
+    assert_eq!(doc["found"][0]["marker"], "supabase/config.toml");
+    assert!(
+        doc["next"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s == "migate check")
+    );
+    // A failure is JSON too, for the agent to read.
+    let (code, out, _) = init(&r, &[], &[("CLAUDECODE", "1")], "");
+    assert_eq!(code, 3);
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&out).unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("--force")
+    );
+    // --agent no: a person's text.
+    let (code, out, _) = init(&r, &["--agent", "no", "--force"], &[("AI_AGENT", "x")], "");
+    assert_eq!(code, 0);
+    assert!(out.starts_with("migate: wrote"), "{out}");
+}
+
+#[test]
+fn init_names_a_tool_it_sees_but_cannot_read_and_never_chooses_it() {
+    // As in a real Prisma app with renamed migration folders and ClickHouse files that fit other tools' patterns.
+    let r = Repo::new();
+    r.write(
+        "prisma/schema.prisma",
+        "datasource db {\n  provider = \"postgresql\"\n}\n",
+    );
+    r.write(
+        "prisma/migrations/01_init/migration.sql",
+        "create table t (id int);\n",
+    );
+    r.write("db/clickhouse/migrations/01_edit_keys.sql", "select 1;\n");
+    r.commit("base");
+    let (code, _, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 3, "{err}");
+    assert!(
+        err.contains(
+            "prisma (prisma/schema.prisma, but no migration in the file layout migate reads)"
+        ),
+        "{err}"
+    );
+    assert!(!r.dir.join("migate.toml").exists());
+}
+
+#[test]
+fn init_takes_rspec_over_rails_own_runner() {
+    let r = rails();
+    r.write(".rspec", "--require spec_helper\n");
+    r.write("bin/rails", "#!/usr/bin/env ruby\n");
+    r.commit("rspec");
+    let (code, _, err) = init(&r, &["--yes", "--engine", "postgres"], &[], "");
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        r.read("migate.toml")
+            .contains("test = \"bundle exec rspec\""),
+        "{}",
+        r.read("migate.toml")
+    );
+}
+
+#[test]
+fn init_runs_the_package_manager_the_project_pins_or_its_lockfile_needs() {
+    // pnpm 9 and later refuse a lockfile 6.0 as broken: the project's own pnpm 8 must install it.
+    let r = supabase_project(true);
+    r.write("pnpm-lock.yaml", "lockfileVersion: '6.0'\n");
+    r.commit("old lockfile");
+    let (code, _, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        r.read("migate.toml")
+            .contains("setup = \"npx --yes pnpm@8 install --frozen-lockfile\""),
+        "{}",
+        r.read("migate.toml")
+    );
+    // A pinned packageManager wins, without its hash.
+    r.write(
+        "package.json",
+        "{\"packageManager\": \"pnpm@9.15.4+sha512.abc\", \"scripts\": {\"test\": \"vitest\"}}\n",
+    );
+    r.commit("pinned");
+    let (code, _, err) = init(&r, &["--yes", "--force"], &[], "");
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        r.read("migate.toml")
+            .contains("setup = \"npx --yes pnpm@9.15.4 install --frozen-lockfile\""),
+        "{}",
+        r.read("migate.toml")
+    );
+}

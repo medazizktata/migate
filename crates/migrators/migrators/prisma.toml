@@ -2,6 +2,8 @@ id = "prisma"
 name = "Prisma Migrate"
 # Folders: prisma/migrations/YYYYMMDDHHMMSS_<name>/migration.sql; the history table stores the folder name.
 path_pattern = '(?:^|/)migrations/(?P<id>(?P<version>\d{14})_[^/]+)/migration\.sql$'
+# Files that show a project uses this tool (`migate init`).
+markers = ["schema.prisma"]
 order = "timestamp-prefix"
 # `migrate deploy` applies unapplied migrations; whether it refuses an older one is unverified, so warn.
 out_of_order = "warn"

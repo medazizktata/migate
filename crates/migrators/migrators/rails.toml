@@ -2,6 +2,8 @@ id = "rails"
 name = "Rails (Active Record)"
 # Files: db/migrate/YYYYMMDDHHMMSS_<name>.rb; schema_migrations stores the version only.
 path_pattern = '(?:^|/)db/migrate/(?P<id>(?P<version>\d{14})_[^/]+)\.rb$'
+# Files that show a project uses this tool (`migate init`).
+markers = ["config/application.rb", "config/database.yml"]
 order = "timestamp-prefix"
 # Pending means "not in schema_migrations", so an older migration still runs (activerecord migration.rb).
 out_of_order = "warn"

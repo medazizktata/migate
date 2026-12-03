@@ -9,6 +9,7 @@ mod check;
 mod config;
 mod engines;
 mod git;
+mod init;
 mod ledger_file;
 mod linters;
 mod output;
@@ -43,6 +44,9 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Write a first migate.toml from what the repository shows: asks at a terminal, takes flags and what it found
+    /// elsewhere (CI, a coding agent, --yes)
+    Init(init::InitArgs),
     /// Check migrations against the ledger and the base branch, and, with [sandbox], run them and the old tests
     ///
     /// Always: migrations frozen once production ran them (MG001-MG003, MG007) and in order (MG004-MG006). With a
@@ -90,6 +94,7 @@ fn main() -> ExitCode {
         Command::Rehearse(args) => check::rehearse(args),
         Command::Ledger(LedgerCommand::Record(args)) => check::record(args),
         Command::Rules { id } => rules(id.as_deref()),
+        Command::Init(args) => init::init(args),
     }
     .into()
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`migate init`** writes a first `migate.toml`: the migration tool, the base branch, and a `[sandbox]` with the
+  engine, install and test commands it can find. It asks at a terminal and asks nothing in CI, for a coding agent
+  (JSON output) or with `--yes`; every question has a flag. Exit 3 when it cannot tell the tool, or a `migate.toml`
+  exists without `--force`.
 - **MG007 is now an error for every migration tool** (it was a note, exit 0, where the tool checksums nothing): an
   applied migration whose edit seems to touch only comments or layout fails like MG001. migate's comment reader
   misread real edits as comments in two independent tests, so it now chooses only the wording. Revert such an edit.

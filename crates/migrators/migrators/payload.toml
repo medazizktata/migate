@@ -5,6 +5,8 @@ name = "Payload"
 # default, src/migrations), since seed scripts use the same file names; a set kept in a folder of its own (one per
 # database adapter) is selected with migrations_dir.
 path_pattern = '(?:^|/)migrations/(?P<id>(?P<version>\d{8}_\d{6})(?:_[^/]+?)?)\.ts$'
+# Files that show a project uses this tool (`migate init`).
+markers = ["payload.config.ts", "payload.config.js"]
 order = "timestamp-prefix"
 # Payload runs any file not in payload_migrations, in any order (docs/research/first-pass.md).
 out_of_order = "warn"
