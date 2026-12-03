@@ -91,6 +91,10 @@ struct Settings {
     sandbox: Option<config::Sandbox>,
     rehearsal: Option<config::Rehearsal>,
     strict: bool,
+    /// The ledger path came from `--ledger`, so it applies to the base branch too.
+    ledger_flag: bool,
+    /// Where the settings came from, when not the default `migate.toml`.
+    config: Option<PathBuf>,
 }
 
 fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> {
@@ -138,6 +142,8 @@ fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> 
         sandbox: file.sandbox,
         rehearsal: file.rehearsal,
         strict: file.strict.unwrap_or(false),
+        ledger_flag: c.ledger.is_some(),
+        config: c.config.clone(),
     })
 }
 
@@ -223,9 +229,12 @@ struct Checked {
 fn run_check(s: &Settings) -> Result<Checked, String> {
     let project = project::read(&s.root, &s.migrator)?;
     let head = ledger_file::read(&s.root.join(&s.ledger), s.ledger_format)?;
-    let base = match file_at_base(&s.root, &s.base, &s.ledger)? {
+    // Where the base branch keeps its ledger, by its own migate.toml: a change that moves the ledger must carry every
+    // entry, or a new empty file would freeze nothing.
+    let base_path = base_ledger_path(s, &s.base)?;
+    let base = match file_at_base(&s.root, &s.base, &base_path)? {
         AtBase::Found(text) => {
-            ledger_file::parse(&text, &format!("{}:{}", s.base, s.ledger), s.ledger_format)?
+            ledger_file::parse(&text, &format!("{}:{base_path}", s.base), s.ledger_format)?
         }
         AtBase::Absent => Ledger::new(),
     };
@@ -242,15 +251,26 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
     // The ledger where this change branched off is what it may not rewrite: entries the base branch recorded since
     // (a release shipped meanwhile) are no removal of this change's, and merging keeps them.
     let at_fork = match crate::git::fork_point(&s.root, &s.base) {
-        Some(fork) => match file_at_base(&s.root, &fork, &s.ledger)? {
+        Some(fork) => match file_at_base(&s.root, &fork, &base_ledger_path(s, &fork)?)? {
             AtBase::Found(text) => {
-                ledger_file::parse(&text, &format!("{fork}:{}", s.ledger), s.ledger_format)?
+                ledger_file::parse(&text, &format!("{fork}:ledger"), s.ledger_format)?
             }
             AtBase::Absent => Ledger::new(),
         },
         None => base.clone(),
     };
     let mut findings = ledger::check(&at_fork, &head, &project.files, s.migrator.checksum());
+    if base_path != s.ledger {
+        findings.push(Finding::new(
+            "MG801",
+            Severity::Note,
+            s.ledger.clone(),
+            format!(
+                "the ledger moved from {base_path}: its entries on {} are checked against this file",
+                s.base
+            ),
+        ));
+    }
     // No ledger here or on the base: nothing is frozen, which is a fact to state, not a pass.
     if base.is_empty() && !s.root.join(&s.ledger).exists() && !project.migrations.is_empty() {
         findings.push(Finding::new(
@@ -586,6 +606,21 @@ pub fn record(args: &RecordArgs) -> Outcome {
     }
 }
 
+/// The ledger's path at `rev`: the `--ledger` flag when given, else what `rev`'s own migate.toml names, else the
+/// default. Only the default settings file is read at `rev`; an explicit `--config` applies to both.
+fn base_ledger_path(s: &Settings, rev: &str) -> Result<String, String> {
+    if s.ledger_flag || s.config.is_some() {
+        return Ok(s.ledger.clone());
+    }
+    Ok(match file_at_base(&s.root, rev, "migate.toml")? {
+        AtBase::Found(text) => toml::from_str::<config::Config>(&text)
+            .map_err(|e| format!("{rev}:migate.toml: {e}"))?
+            .ledger
+            .unwrap_or_else(|| "migate-ledger.json".into()),
+        AtBase::Absent => "migate-ledger.json".into(),
+    })
+}
+
 /// `--strict`: whatever was not checked fails the gate, since exit 0 must mean "checked and safe". The not-checked
 /// findings (MG801, MG806, the tests not run) become errors, and a check with no `[sandbox]` gets one.
 fn strict(findings: &mut Vec<Finding>, no_sandbox: bool) {
@@ -617,7 +652,7 @@ fn deployed_file(ledger: &str) -> String {
 /// it is there and in this clone; else the base branch's tip, with a warning when production plainly runs an older
 /// version (the base holds migrations its ledger does not record).
 fn live_version(s: &Settings, base_ledger: &Ledger) -> Result<(String, Option<Finding>), String> {
-    let record = deployed_file(&s.ledger);
+    let record = deployed_file(&base_ledger_path(s, &s.base)?);
     if let AtBase::Found(text) = file_at_base(&s.root, &s.base, &record)? {
         let commit = text.trim().to_string();
         let known = crate::git::git(

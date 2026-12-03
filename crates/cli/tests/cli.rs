@@ -5747,3 +5747,29 @@ fn a_run_past_its_time_limit_still_prints_its_json_and_sarif() {
         assert!(text.contains("passed its time limit"), "{format}: {doc}");
     }
 }
+
+#[test]
+fn moving_the_ledger_in_the_same_change_does_not_unfreeze_migrations() {
+    // The bypass: edit an applied migration, and point migate.toml at a new, empty ledger in the same change.
+    let r = rails();
+    r.write("migate.toml", "migrator = \"rails\"\nbase = \"main\"\n");
+    r.commit("settings");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(TOTAL, &r.read(TOTAL).replace(":integer", ":bigint"));
+    r.write(
+        "migate.toml",
+        "migrator = \"rails\"\nbase = \"main\"\nledger = \"db/ledger.json\"\n",
+    );
+    r.commit("edit, and a fresh ledger");
+    let out = r.migate(&["check"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("MG001") && text.contains("add_total"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the ledger moved from migate-ledger.json"),
+        "{text}"
+    );
+}
