@@ -5999,7 +5999,8 @@ fn postgres_a_generated_columns_new_values_are_not_overwritten_data() {
                  lname text generated always as (lower(name)) stored);";
     let r = pg_repo_from(
         first,
-        "alter table users alter column lname set expression as (upper(name));",
+        // SET EXPRESSION is PostgreSQL 17 and later; dropping and adding the column again runs on every version CI tests.
+        "alter table users drop column lname, add column lname text generated always as (upper(name)) stored;",
     );
     r.write(
         "old_app.sh",
