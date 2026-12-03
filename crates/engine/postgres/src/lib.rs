@@ -59,6 +59,8 @@ pub struct Hooks {
     pub set_aside: Option<String>,
     pub put_back: Option<String>,
     pub destroy: Option<String>,
+    /// Where the commands run: the project's root, as its `copy` command did, so relative paths mean the same.
+    pub root: PathBuf,
 }
 
 /// A throwaway Postgres: a fresh cluster in `dir`, or a container from an image, served on a free local port until
@@ -80,8 +82,8 @@ enum Process {
     Local(Child),
     /// The container's name.
     Container(String),
-    /// A database someone else made, managed through these commands.
-    External(Hooks),
+    /// A database someone else made, managed through these commands; the flag says `destroy` has run.
+    External(Hooks, std::sync::atomic::AtomicBool),
 }
 
 impl Server {
@@ -376,14 +378,16 @@ impl Server {
                 .create_new(true)
                 .mode(0o600)
                 .open(&record)
-                .and_then(|mut f| f.write_all(format!("{url}\n{destroy}").as_bytes()))
+                .and_then(|mut f| {
+                    f.write_all(format!("{url}\n{}\n{destroy}", hooks.root.display()).as_bytes())
+                })
                 .map_err(|e| format!("{}: {e}", record.display()))?;
         }
         let server = Server {
             bin,
             url: url.to_string(),
             project_url: url.to_string(),
-            process: Process::External(hooks),
+            process: Process::External(hooks, std::sync::atomic::AtomicBool::new(false)),
             records: false,
         };
         psql(&server.bin, &server.url, "select 1")
@@ -421,7 +425,7 @@ impl Server {
     pub fn pid(&self) -> Option<u32> {
         match &self.process {
             Process::Local(child) => Some(child.id()),
-            Process::Container(_) | Process::External(_) => None,
+            Process::Container(_) | Process::External(..) => None,
         }
     }
 
@@ -448,9 +452,14 @@ impl Drop for Server {
         let child = match &mut self.process {
             Process::Local(child) => child,
             Process::Container(name) => return remove_container(name),
-            Process::External(hooks) => {
-                if let Some(destroy) = &hooks.destroy {
-                    let _ = run_hook("destroy", destroy, &self.url);
+            Process::External(hooks, done) => {
+                if let Some(destroy) = &hooks.destroy
+                    && !done.swap(true, std::sync::atomic::Ordering::SeqCst)
+                    && let Err(e) = run_hook("destroy", destroy, &self.url, &hooks.root)
+                {
+                    eprintln!(
+                        "migate: the copy was not destroyed ({e}); remove it with its destroy command"
+                    );
                 }
                 return;
             }
@@ -541,22 +550,33 @@ fn docker(args: &[&str]) -> Result<String, String> {
 /// Stop the server a killed run left running in `dir` (the folder [`Server::start`] or [`Server::container`] was
 /// given), if any. A container is removed by the name the run recorded. A local server's data folder names its process
 /// id; that process is signalled only if it is still that very server, since process ids are reused.
-pub fn stop_left_server(dir: &Path) {
+pub fn stop_left_server(dir: &Path) -> bool {
     if let Ok(name) = std::fs::read_to_string(dir.join(CONTAINER)) {
-        return remove_container(name.trim());
+        remove_container(name.trim());
+        return true;
     }
     if let Ok(record) = std::fs::read_to_string(dir.join(EXTERNAL)) {
-        if let Some((url, destroy)) = record.split_once('\n') {
-            let _ = run_hook("destroy", destroy, url);
-        }
-        return;
+        let mut lines = record.splitn(3, '\n');
+        let (Some(url), Some(root), Some(destroy)) = (lines.next(), lines.next(), lines.next())
+        else {
+            return false;
+        };
+        return match run_hook("destroy", destroy, url, Path::new(root)) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!(
+                    "migate: a stopped rehearsal's copy was not destroyed ({e}); its record is kept for the next run"
+                );
+                false
+            }
+        };
     }
     let data = dir.join("pgdata");
     let Some(pid) = std::fs::read_to_string(data.join("postmaster.pid"))
         .ok()
         .and_then(|text| text.lines().next()?.trim().parse::<u32>().ok())
     else {
-        return;
+        return true;
     };
     let pid = pid.to_string();
     let command = Command::new("ps")
@@ -567,7 +587,7 @@ pub fn stop_left_server(dir: &Path) {
         line.contains("postgres") && line.contains(&*data.to_string_lossy())
     });
     if !is_that_server {
-        return;
+        return true;
     }
     // Fast shutdown, then immediate, then SIGKILL, as `Server`'s drop does.
     for (signal, seconds) in [("-INT", 10), ("-QUIT", 10)] {
@@ -582,7 +602,7 @@ pub fn stop_left_server(dir: &Path) {
                 .stderr(Stdio::null())
                 .status();
             if !alive.is_ok_and(|s| s.success()) {
-                return;
+                return true;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -591,6 +611,7 @@ pub fn stop_left_server(dir: &Path) {
         .stderr(Stdio::null())
         .args(["-KILL", &pid])
         .status();
+    true
 }
 
 impl engine::Sandbox for Server {
@@ -603,6 +624,18 @@ impl engine::Sandbox for Server {
 
     fn open(&self, _history: &str) -> Result<Box<dyn engine::Database + '_>, String> {
         Ok(Box::new(Db(self)))
+    }
+
+    fn finish(&self) -> Result<(), String> {
+        let Process::External(hooks, done) = &self.process else {
+            return Ok(());
+        };
+        match &hooks.destroy {
+            Some(destroy) if !done.swap(true, std::sync::atomic::Ordering::SeqCst) => {
+                run_hook("destroy", destroy, &self.url, &hooks.root)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// None to find by reading: the migrations run on production's major when it is installed, and when it is not,
@@ -1006,12 +1039,16 @@ impl engine::Database for Db<'_> {
     }
 
     fn set_aside(&self) -> Result<(), String> {
-        if let Process::External(Hooks {
-            set_aside: Some(command),
-            ..
-        }) = &self.0.process
+        if let Process::External(
+            Hooks {
+                set_aside: Some(command),
+                root,
+                ..
+            },
+            _,
+        ) = &self.0.process
         {
-            return run_hook("set_aside", command, &self.0.url);
+            return run_hook("set_aside", command, &self.0.url, root);
         }
         let (admin, name) = self.0.maintenance();
         let bin = &self.0.bin;
@@ -1041,12 +1078,16 @@ impl engine::Database for Db<'_> {
     }
 
     fn put_back(&self) -> Result<(), String> {
-        if let Process::External(Hooks {
-            put_back: Some(command),
-            ..
-        }) = &self.0.process
+        if let Process::External(
+            Hooks {
+                put_back: Some(command),
+                root,
+                ..
+            },
+            _,
+        ) = &self.0.process
         {
-            return run_hook("put_back", command, &self.0.url);
+            return run_hook("put_back", command, &self.0.url, root);
         }
         let (admin, name) = self.0.maintenance();
         let bin = &self.0.bin;
@@ -1245,9 +1286,10 @@ impl Drop for Held {
 }
 
 /// Run one of an external database's commands (`what` names it in errors) with `MIGATE_URL` set to `url`.
-fn run_hook(what: &str, command: &str, url: &str) -> Result<(), String> {
+fn run_hook(what: &str, command: &str, url: &str, root: &Path) -> Result<(), String> {
     let out = Command::new("sh")
         .args(["-c", command])
+        .current_dir(root)
         .env("MIGATE_URL", url)
         .output()
         .map_err(|e| format!("the {what} command could not start: {e}"))?;

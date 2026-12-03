@@ -5,7 +5,8 @@
 - **`migate rehearse`** (PostgreSQL, at release): the pending migrations on a copy of production your own commands
   make (`[rehearsal]`), timed; MG803 on production's rows, rows and values lost, the copy's history against the
   repository. An unmasked copy needs a recorded `unmasked_reason`. The copy is removed after the run, on an
-  interrupt, or by the next run after a kill.
+  interrupt, or by the next run after a kill; a `destroy` that fails is exit 3, and the commands run in the project's
+  root.
 - **The lost-data checks count the rows the base version's tests write**, not only the seed's; the head tests still
   start from the seed alone. With no row in any table, an MG801 note says lost data was not checked (it used to pass
   silently).

@@ -48,8 +48,9 @@ pub fn start(
 
 /// Stop what a killed run's database left running in `dir` (the folder `start` was given), before the folder goes:
 /// a PostgreSQL server outlives the run that started it; a SQLite file leaves nothing running.
-pub fn stop_left_behind(dir: &Path) {
-    migate_engine_postgres::stop_left_server(dir);
+/// Whether what the run left is gone; `false` when a copy's `destroy` failed, so its record must be kept.
+pub fn stop_left_behind(dir: &Path) -> bool {
+    migate_engine_postgres::stop_left_server(dir)
 }
 
 /// A copy of production at `url` for a rehearsal, managed through `hooks` (PostgreSQL only).

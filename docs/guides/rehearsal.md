@@ -23,14 +23,16 @@ destroy = "./drop-copy.sh"     # removes the copy, also when the run fails or is
 data = "masked"                # or "unmasked", which needs unmasked_reason
 ```
 
-- The four commands run with migate's own environment (your provider's credentials) and `MIGATE_URL` set to the
-  copy's URL. The project's migrate command gets the `[sandbox]` environment, with `{url}` the copy's URL.
+- The four commands run in the project's root (as given to `--root`), with migate's own environment (your provider's
+  credentials) and `MIGATE_URL` set to the copy's URL. The project's migrate command gets the `[sandbox]` environment, with `{url}` the copy's URL.
 - The copy must be complete and of one moment: a restored backup, a database branch, a snapshot's clone. A copy that
   reads from production as it goes cannot run the migrations' DDL, and mixes moments.
 - It should run production's PostgreSQL major and extensions; the roles live in the server, so a copy of one
   database brings none.
-- `destroy` is recorded before the migrations run, so an interrupted rehearsal, or the next migate run after a killed
-  one, still removes the copy. Without `destroy`, the copy is left for you.
+- `destroy` is recorded once `copy` has printed the URL, before the migrations run, so an interrupted rehearsal, or the
+  next migate run after a killed one, still removes the copy. If `destroy` fails, the rehearsal exits 3 and says so,
+  and a killed run's record is kept for the next run to try again. A run killed while `copy` itself runs leaves a copy
+  with no record: remove it yourself. Without `destroy`, the copy is left for you.
 
 ## The data rule
 

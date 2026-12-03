@@ -37,6 +37,12 @@ pub trait Sandbox {
     /// that very version instead of reading them, so no migration needs scanning. An error when `target` names no
     /// version of this engine.
     fn newer_syntax(&self, sql: &str, target: &str) -> Result<Option<Syntax>, String>;
+
+    /// End the database's life the way its owner said (a copy's `destroy`), and say if that failed: a copy left behind
+    /// may hold production's data. Dropping the sandbox does it too, as a last resort that can only warn.
+    fn finish(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Syntax a target engine version rejects: (line, feature, the first version that runs it).

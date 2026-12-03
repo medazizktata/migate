@@ -982,6 +982,8 @@ pub fn rehearse(
             set_aside: r.set_aside.clone(),
             put_back: r.put_back.clone(),
             destroy: r.destroy.clone(),
+            // As the copy command ran: in the project's root, so the guide's relative commands mean the same.
+            root: std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
         },
     )?;
     let placeholders = sandbox.placeholders();
@@ -1153,6 +1155,12 @@ pub fn rehearse(
     );
     let findings = finish(findings, &pending, &marked_files, markers, bad_markers);
     drop(db);
+    // A copy left behind holds production's data: its destroy failing is a failure of the run, not a footnote.
+    sandbox.finish().map_err(|e| {
+        format!(
+            "the copy of production was not destroyed ({e}); remove it with your destroy command"
+        )
+    })?;
     drop(sandbox);
     Ok(Rehearsed {
         findings,
@@ -1799,10 +1807,15 @@ fn abort(why: &str) -> ! {
     for s in &l.servers {
         stop_server(*s);
     }
-    // A container is no process of migate's: the run's folder names it.
-    for d in &l.dirs {
-        engines::stop_left_behind(&d.join("db"));
-    }
+    // A container is no process of migate's: the run's folder names it. A copy whose destroy fails keeps its folder,
+    // the record a later run tries again.
+    let kept: Vec<PathBuf> = l
+        .dirs
+        .iter()
+        .filter(|d| !engines::stop_left_behind(&d.join("db")))
+        .cloned()
+        .collect();
+    l.dirs.retain(|d| !kept.contains(d));
     for (dir, root) in l.worktrees.drain(..) {
         remove_worktree(&root, &dir);
     }
@@ -1929,7 +1942,10 @@ fn sweep(root: &Path, own: &Path) {
             .status()
             .is_ok_and(|s| s.success());
         if mine && pid != me && !alive {
-            engines::stop_left_behind(&entry.path().join("db"));
+            // A copy whose destroy failed keeps the run's folder, its record, for the next run to try again.
+            if !engines::stop_left_behind(&entry.path().join("db")) {
+                continue;
+            }
             if let Ok(repo) = std::fs::read(entry.path().join("repo")) {
                 repos.insert(PathBuf::from(String::from_utf8_lossy(&repo).into_owned()));
             }

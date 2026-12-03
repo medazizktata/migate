@@ -6048,3 +6048,115 @@ fn a_sandbox_database_outside_the_run_folder_is_refused_and_left_alone() {
         );
     }
 }
+
+#[test]
+fn rehearse_says_when_the_copy_could_not_be_destroyed() {
+    // A destroy that fails leaves a copy of production behind: that is exit 3 and a message, never a silent 0.
+    let failing = COPY.replace(
+        "destroy = \"psql -XAtq '{admin}' -c 'drop database rehearsal_copy with (force)'\"",
+        "destroy = \"exit 1\"",
+    );
+    let (r, _prod, url) = rehearsal_repo("alter table users add column nickname text;", &failing);
+    let out = r.migate(&["rehearse"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(err.contains("was not destroyed"), "{err}");
+    assert_eq!(copies(&url), "1");
+}
+
+#[test]
+fn rehearse_runs_its_hooks_in_the_project_root() {
+    // The guide's relative commands, with migate started from another folder.
+    let (r, _prod, url) = rehearsal_repo("alter table users add column nickname text;", COPY);
+    let drop_copy = r
+        .read("migate.toml")
+        .lines()
+        .find(|l| l.starts_with("destroy = "))
+        .unwrap()
+        .to_string();
+    let command = drop_copy
+        .trim_start_matches("destroy = \"")
+        .trim_end_matches('"')
+        .to_string();
+    r.write("drop-copy.sh", &format!("{command}\n"));
+    r.write(
+        "migate.toml",
+        &r.read("migate.toml")
+            .replace(&drop_copy, "destroy = \"sh ./drop-copy.sh\""),
+    );
+    r.commit("a relative destroy");
+    let elsewhere = r.dir.parent().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_migate"))
+        .current_dir(elsewhere)
+        .args(["rehearse", "--root", &r.dir.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(copies(&url), "0", "the relative destroy did not run");
+}
+
+#[test]
+fn a_killed_rehearsals_copy_is_kept_on_record_until_destroy_works() {
+    let (r, _prod, url) = rehearsal_repo("alter table users add column nickname text;", COPY);
+    // The destroy fails for every run until `allow-destroy` exists in the project root.
+    let toml = r.read("migate.toml");
+    let destroy = toml
+        .lines()
+        .find(|l| l.starts_with("destroy = "))
+        .unwrap()
+        .to_string();
+    let gated = destroy.replacen("destroy = \"", "destroy = \"test -f allow-destroy && ", 1);
+    let good = toml.replace(&destroy, &gated);
+    r.write(
+        "migate.toml",
+        &good.replace(
+            "migrate = \"sh apply.sh\"",
+            "migrate = \"sleep 30; sh apply.sh\"",
+        ),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_migate"))
+        .current_dir(&r.dir)
+        .arg("rehearse")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Killed once the run has recorded its copy (a kill before that is a known gap: the copy has no record yet).
+    let runs = std::env::temp_dir().join("migate");
+    let prefix = format!("run-{}-", child.id());
+    let recorded = || {
+        std::fs::read_dir(&runs)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                e.file_name().to_string_lossy().starts_with(&prefix)
+                    && e.path().join("db/external").exists()
+            })
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !recorded() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the copy was never recorded"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Command::new("kill")
+        .args(["-KILL", &child.id().to_string()])
+        .status()
+        .unwrap();
+    child.wait().unwrap();
+    // The next run's sweep cannot destroy the copy: it says so and keeps the record (its own copy then collides).
+    r.write("migate.toml", &good);
+    let out = r.migate(&["rehearse"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(err.contains("its record is kept"), "{err}");
+    assert_eq!(copies(&url), "1");
+    // Once destroy works, a later run finds the record and removes the copy.
+    r.write("allow-destroy", "");
+    let out = r.migate(&["rehearse"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(copies(&url), "0", "the killed run's copy was forgotten");
+}
