@@ -90,7 +90,11 @@ def classify(s, d):
         return "migate gave no output"
     if d.get("outcome") == "could-not-check":
         return "migate errored"
-    f = [x for x in d["findings"] if x["rule"] not in NOISE and not (x["rule"] == "MG810" and x["severity"] == "note")
+    # Notes about the fixture's set-up, not the situation: no tests, no ledger, and no rows where data is not at stake.
+    setup = lambda x: (x["rule"] == "MG810" and x["severity"] == "note") or (
+        x["rule"] == "MG801" and x["severity"] == "note"
+        and ("no ledger at" in x["message"] or ("no table holds a row" in x["message"] and "D" not in s["axis"])))
+    f = [x for x in d["findings"] if x["rule"] not in NOISE and not setup(x)
          and (x["rule"] != "MG411" or s["id"] in LOCK_CASES)]
     native = [x for x in f if x["rule"] != "MG820"]
     sq = [x for x in f if x["rule"] == "MG820" and x["object"] not in SQ_NOISE]
