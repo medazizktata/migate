@@ -69,7 +69,11 @@ fn emptied_as(sql: &str, nested: bool) -> Vec<(u32, String)> {
             created.extend(created_table(&words));
             continue;
         }
-        let new = |name: &str| created.contains(&unqualified(name));
+        // The name at `i` was created by this migration: compared as the database tells names apart (an unquoted
+        // word in any case, a quoted name exact), while findings keep the name as written.
+        let new = |i: usize| {
+            exact_name_at(&words, i).is_some_and(|(key, _)| created.contains(&unqualified(&key)))
+        };
         if at(0).is_some_and(|t| t.is("TRUNCATE")) {
             let mut i = 1;
             if at(i).is_some_and(|t| t.is("TABLE")) {
@@ -79,10 +83,10 @@ fn emptied_as(sql: &str, nested: bool) -> Vec<(u32, String)> {
                 if at(i).is_some_and(|t| t.is("ONLY")) {
                     i += 1;
                 }
-                let Some((name, next)) = exact_name_at(&words, i) else {
+                let Some((name, next)) = name_at(&words, i) else {
                     break;
                 };
-                if !new(&name) {
+                if !new(i) {
                     out.push((statement[0].0, name));
                 }
                 i = next;
@@ -113,9 +117,9 @@ fn emptied_as(sql: &str, nested: bool) -> Vec<(u32, String)> {
             } else {
                 i + 2
             };
-            if let Some((name, _)) = exact_name_at(&words, from)
+            if let Some((name, _)) = name_at(&words, from)
                 && !filtered
-                && !new(&name)
+                && !new(from)
             {
                 out.push((statement[i].0, name));
             }
