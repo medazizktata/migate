@@ -32,6 +32,8 @@
 - **MG212 possible uses:** for Wrangler D1, Supabase and dbmate, a dropped column the old code names in a file that
   names its table, but farther from it than three lines, is now a warning (a use that cannot be ruled out) instead
   of nothing.
+- **SQLite:** a comment holding `)` or `,` in a table's stored definition no longer hides a CHECK added (MG301) or
+  a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.

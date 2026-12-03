@@ -86,11 +86,28 @@ pub fn tokens(text: &str) -> Vec<Tok> {
     out
 }
 
-/// The index of the `)` matching the `(` at `open`, skipping quotes; the text's end if unbalanced.
+/// If a comment (`--` to the line's end, or `/* */`) starts at `i`, the index of its last character.
+fn comment_end(c: &[char], i: usize) -> Option<usize> {
+    match (c[i], c.get(i + 1)) {
+        ('-', Some('-')) => Some((i..c.len()).find(|&j| c[j] == '\n').unwrap_or(c.len()) - 1),
+        ('/', Some('*')) => Some(
+            (i + 2..c.len().saturating_sub(1))
+                .find(|&j| c[j] == '*' && c[j + 1] == '/')
+                .map_or(c.len() - 1, |j| j + 1),
+        ),
+        _ => None,
+    }
+}
+
+/// The index of the `)` matching the `(` at `open`, skipping quotes and comments; the text's end if unbalanced.
 fn matching(c: &[char], open: usize) -> usize {
     let mut depth = 0usize;
     let mut i = open;
     while i < c.len() {
+        if let Some(end) = comment_end(c, i) {
+            i = end + 1;
+            continue;
+        }
         match c[i] {
             '(' => depth += 1,
             ')' => {
@@ -117,13 +134,17 @@ fn matching(c: &[char], open: usize) -> usize {
     c.len()
 }
 
-/// Split text on top-level commas (not inside parentheses or quotes), trimming each part.
+/// Split text on top-level commas (not inside parentheses, quotes or comments), trimming each part.
 pub fn split_top_level(text: &str) -> Vec<String> {
     let c: Vec<char> = text.chars().collect();
     let mut parts = Vec::new();
     let mut start = 0;
     let mut i = 0;
     while i < c.len() {
+        if let Some(end) = comment_end(&c, i) {
+            i = end + 1;
+            continue;
+        }
         match c[i] {
             '(' => i = matching(&c, i),
             q @ ('\'' | '"' | '`') => {
@@ -230,5 +251,25 @@ mod tests {
         let (inner, rest) = first_group("CREATE INDEX i ON t (a, lower(b)) WHERE a > 0").unwrap();
         assert_eq!(inner, "a, lower(b)");
         assert_eq!(rest.trim(), "WHERE a > 0");
+    }
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::*;
+
+    #[test]
+    fn a_comment_holding_a_paren_or_a_comma_does_not_end_or_split_the_definition() {
+        let def =
+            "CREATE TABLE t (a INT -- note, with a ) in it\n, b TEXT /* a, b) */ CHECK (b <> ''))";
+        let (inside, after) = first_group(def).unwrap();
+        assert!(inside.contains("CHECK (b <> '')"), "{inside:?}");
+        assert_eq!(after.trim(), "");
+        let parts = split_top_level(&inside);
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert!(
+            parts[1].starts_with("b TEXT") && parts[1].contains("CHECK"),
+            "{parts:?}"
+        );
     }
 }
