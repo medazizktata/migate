@@ -64,9 +64,10 @@ serving traffic, and does it match what production actually ran?**
    PostgreSQL, with the tests (not yet the models-and-queries fallback); the tests are first run on the old version's
    own database and on one with its tables dropped, so a run that never touched the database is reported as "not
    checked"; the rows that run writes stay for the migrations and the lost-data checks, and the seeded database,
-   copied first, is put back and migrated again so the run that judges the change starts from the seed alone. Limits: the "still-live version" is the commit `base` names (the branch the pull request merges
-   into), one per run, and migate does not check that production runs it; the old app is a fresh process started after
-   the migration. Planned: the pull request comment (today the end of the test output is shown), several live versions
+   copied first, is put back and migrated again so the run that judges the change starts from the seed alone. The "still-live version" is the commit `migate ledger record` last wrote to `<ledger>.deployed` on
+   the base branch; without that record it is the base branch's tip, with a warning when that branch holds migrations
+   production has not run. Limits: one live version per run; the old app is a fresh process started after the
+   migration. Planned: the pull request comment (today the end of the test output is shown), several live versions
    in one run, and the pre-boot mode Rails needs.*
 2. **A fast schema check.** It compares the schema before and after and names risky changes: dropped or renamed columns,
    NOT NULL without a default, narrowed types, new constraints or triggers. For a dropped column it checks whether any
@@ -263,8 +264,6 @@ promise; the tracker holds the full list and the fixes.
   there is no syntax check: the run must happen on production's major, and `MIGATE_PG_BIN` overrides that choice.
 - **Locks, rewrites and replica lag are warnings**, and the lock watch does not see an explicit `LOCK TABLE` or, before
   PostgreSQL 17, a `REINDEX`.
-- **The base is the tip of the branch named by `base`.** A branch that has not merged that tip is told a migration
-  recorded since "is gone" (MG002, MG003) until it is rebased or merged up.
 - **At release, MG012 can be wrong** once a recorded migration's file has been removed from the repository: it says
   production has no record of a migration the same output lists as run. The check still fails, as it should.
 - **An interrupted or timed-out run prints no JSON or SARIF**, only exit 3 and a line on stderr.

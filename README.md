@@ -32,7 +32,7 @@ This puts `migate` in `~/.cargo/bin`. Each GitHub release also carries a Linux b
 
 ```sh
 migate check --migrator drizzle --base origin/main   # in CI, on every pull request
-migate ledger record <migration-id>                  # after production ran it
+migate ledger record <migration-id>                  # after production ran it; also names the deployed commit
 migate history --history-command "<cmd>"             # at release: production's history against the repo
 ```
 

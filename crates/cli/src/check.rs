@@ -303,7 +303,9 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
     let (mut sandbox, mut not_checked) = (None, None);
     if let Some(cfg) = &s.sandbox {
         // A sandbox that cannot check must not hide what the ledger and the order rules found without it.
-        match crate::sandbox::run(cfg, &s.migrator, &s.root, &s.base) {
+        let (live, warning) = live_version(s, &base)?;
+        findings.extend(warning);
+        match crate::sandbox::run(cfg, &s.migrator, &s.root, &live) {
             Ok((found, engine, untested)) => {
                 findings.extend(found);
                 sandbox = Some(engine);
@@ -550,6 +552,67 @@ pub fn record(args: &RecordArgs) -> Outcome {
     }
 }
 
+/// The file beside the ledger that names the commit production runs, as `migate ledger record` last saw it.
+fn deployed_file(ledger: &str) -> String {
+    format!("{ledger}.deployed")
+}
+
+/// The version still serving traffic, for the sandbox: the commit `<ledger>.deployed` names on the base branch, when
+/// it is there and in this clone; else the base branch's tip, with a warning when production plainly runs an older
+/// version (the base holds migrations its ledger does not record).
+fn live_version(s: &Settings, base_ledger: &Ledger) -> Result<(String, Option<Finding>), String> {
+    let record = deployed_file(&s.ledger);
+    if let AtBase::Found(text) = file_at_base(&s.root, &s.base, &record)? {
+        let commit = text.trim().to_string();
+        let known = crate::git::git(
+            &s.root,
+            &["cat-file", "-e", &format!("{commit}^{{commit}}")],
+        )
+        .is_ok_and(|o| o.status.success());
+        if known {
+            eprintln!(
+                "migate: the live version is {commit} ({record} on {}), not the branch's tip",
+                s.base
+            );
+            return Ok((commit, None));
+        }
+        return Ok((
+            s.base.clone(),
+            Some(Finding::new(
+                "MG801",
+                Severity::Warning,
+                record,
+                format!(
+                    "not checked against the live version: the deployed commit {commit} is not in this clone (fetch \
+                     its history, `fetch-depth: 0`), so the sandbox ran {}'s tip",
+                    s.base
+                ),
+            )),
+        ));
+    }
+    if base_ledger.is_empty() {
+        return Ok((s.base.clone(), None));
+    }
+    let unrecorded = project::migrations_at(&s.root, &s.base, &s.migrator)?
+        .into_iter()
+        .filter(|m| !base_ledger.contains_key(&m.id))
+        .count();
+    let warning = (unrecorded > 0).then(|| {
+        Finding::new(
+            "MG801",
+            Severity::Warning,
+            s.ledger.clone(),
+            format!(
+                "not checked against the live version: {unrecorded} migration(s) on {} are not in its ledger, so \
+                 production still runs an older version than the sandbox tested; `migate ledger record` after each \
+                 deploy also writes {record}, naming the version to test",
+                s.base
+            ),
+        )
+    });
+    Ok((s.base.clone(), warning))
+}
+
 fn run_record(args: &RecordArgs, s: &Settings) -> Result<Outcome, String> {
     let project = project::read(&s.root, &s.migrator)?;
     let path = s.root.join(&s.ledger);
@@ -609,6 +672,17 @@ fn run_record(args: &RecordArgs, s: &Settings) -> Result<Outcome, String> {
     }
     // Written before anything is said, so a reader that leaves early (`| head`) cannot cost the ledger.
     ledger_file::write(&path, &ledger, s.ledger_format)?;
+    // The commit production now runs, beside the ledger: `migate check` tests that version, not the base branch's tip.
+    if let Some(commit) = crate::git::git(&s.root, &["rev-parse", "--verify", "--quiet", "HEAD"])
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    {
+        let deployed = s.root.join(deployed_file(&s.ledger));
+        std::fs::write(&deployed, format!("{commit}\n"))
+            .map_err(|e| format!("{}: {e}", deployed.display()))?;
+        said.push_str(&format!("deployed: {commit}\n"));
+    }
     emit(&said);
     Ok(Outcome::Clean)
 }

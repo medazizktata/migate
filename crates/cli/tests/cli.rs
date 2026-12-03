@@ -5582,3 +5582,67 @@ fn rehearse_removes_the_copy_when_interrupted_or_after_a_kill() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(copies(&url), "0");
 }
+
+#[test]
+fn check_tests_the_deployed_version_not_the_base_tip() {
+    // Production runs A, whose code reads `legacy`. main has since stopped reading it (B, not deployed yet), and the
+    // pull request drops it: B's tests pass, A's fail, and A is what serves traffic while the change deploys.
+    let r = Repo::new();
+    r.write("migate.toml", SANDBOX_TOML);
+    r.write("apply.py", APPLY);
+    r.write("old_app.py", OLD_APP);
+    r.write("seed.py", SEED);
+    r.write("migrations/0001_init.sql", INIT);
+    r.commit("A");
+    let rec = r.migate(&["ledger", "record", "--all"]);
+    assert!(rec.status.success(), "{rec:?}");
+    assert!(String::from_utf8_lossy(&rec.stdout).contains("deployed: "));
+    r.commit("record the deploy of A");
+    r.write("old_app.py", OLD_APP_WITHOUT_LEGACY);
+    r.commit("B: stop reading legacy");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        "migrations/0002_change.sql",
+        "ALTER TABLE users DROP COLUMN legacy;",
+    );
+    r.commit("drop legacy");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("MG810"),
+        "the deployed version's tests must run: {out}"
+    );
+    assert!(err.contains("the live version is"), "{err}");
+}
+
+#[test]
+fn check_warns_when_the_base_holds_migrations_production_has_not_run() {
+    // No deployed commit recorded, and main holds a migration its ledger does not: production runs older code than
+    // main's tip, so the sandbox's verdict is about the wrong version.
+    let r = Repo::new();
+    r.write("migate.toml", SANDBOX_TOML);
+    r.write("apply.py", APPLY);
+    r.write("old_app.py", OLD_APP);
+    r.write("migrations/0001_init.sql", INIT);
+    r.commit("A");
+    assert!(r.migate(&["ledger", "record", "--all"]).status.success());
+    fs::remove_file(r.dir.join("migate-ledger.json.deployed")).unwrap();
+    r.write(
+        "migrations/0002_nickname.sql",
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    r.commit("record, and a migration not deployed yet");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        "migrations/0003_bio.sql",
+        "ALTER TABLE users ADD COLUMN bio TEXT;",
+    );
+    r.commit("bio");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("warning MG801")
+            && out.contains("1 migration(s) on main are not in its ledger"),
+        "{out}"
+    );
+}
