@@ -247,26 +247,25 @@ planned before large-database support is claimed.
 
 Name: migate. Licence: Apache-2.0. Language: Rust.
 
-## Known limits (2026-12-02)
+## Known limits (2026-12-03)
 
-What an independent audit of commit `0633db7` found the built parts do not do. Each is a limit to plan around, not a
-promise; the tracker holds the full list and the fixes.
+What an independent audit of commit `0633db7` found the built parts do not do, less what has been fixed since. Each is
+a limit to plan around, not a promise; the tracker holds the full list and the fixes.
 
 - **Exit 0 is not "checked and safe" by default.** Warnings exit 0, and so does a check that had nothing to look at
   (no `[sandbox]`, no ledger, no row in any table), each now named by an MG801 note. `--strict` (or `strict = true`)
   makes every such case exit 2.
-- **Lost data needs rows, and rows are not enough.** The lost-row and lost-value checks count what `seed` and the
-  base tests wrote; a suite that deletes its own rows leaves none. An `UPDATE ... WHERE` that overwrites every value
-  with another value still passes.
-- **A changed applied migration can pass as "comment-only" (MG007).** The reader that separates comments from code
-  does not know PostgreSQL `E''` strings, SQLite `[x]` and backtick identifiers, non-breaking spaces, JavaScript regex
-  literals, Ruby heredoc interpolation or Python indentation.
+- **Lost data needs rows.** The lost-row, lost-value and overwritten-value checks read what `seed` and the base tests
+  wrote; a suite that deletes its own rows leaves none, which an MG801 note says. `migate rehearse` runs on
+  production's own rows, without the overwritten-value check.
 - **`target_version` is partial.** On SQLite it checks a fixed list of newer constructs, not every one. On PostgreSQL
   there is no syntax check: the run must happen on production's major, and `MIGATE_PG_BIN` overrides that choice.
 - **Locks, rewrites and replica lag are warnings**, and the lock watch does not see an explicit `LOCK TABLE` or, before
   PostgreSQL 17, a `REINDEX`.
-- **At release, MG012 can be wrong** once a recorded migration's file has been removed from the repository: it says
-  production has no record of a migration the same output lists as run. The check still fails, as it should.
+- **Processes a project's command leaves running are not stopped** after a successful run (one that keeps the
+  command's output open is, after five seconds). After `kill -9`, the next sandbox run in the same `TMPDIR` removes
+  what the killed run left; one in another `TMPDIR` does not.
+- **Django squashes:** removing the files a squashed migration `replaces` is reported as MG002.
 - **Supabase on PostgreSQL 18 or later with a `test` cannot be judged** (exit 3) until extension-owned views are left
   out of the emptied-database step.
 
