@@ -1694,7 +1694,22 @@ fn abort(why: &str) -> ! {
         let _ = std::fs::remove_dir_all(d);
     }
     eprintln!("{why}");
+    if let Some(report) = ON_ABORT.get() {
+        report(why);
+    }
     std::process::exit(3);
+}
+
+/// What an interrupted or timed-out run prints on stdout before it exits, set by the command (its JSON or SARIF
+/// failure document), so a reader of that output is not left with an empty file.
+static ON_ABORT: std::sync::OnceLock<Report> = std::sync::OnceLock::new();
+
+/// A printer of a failure, for [`ON_ABORT`].
+type Report = Box<dyn Fn(&str) + Send + Sync>;
+
+/// Set what [`abort`] prints; the first call wins.
+pub fn on_abort(report: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = ON_ABORT.set(Box::new(report));
 }
 
 /// SIGINT to a database server: PostgreSQL's fast shutdown, which ends the sessions and exits only once its children

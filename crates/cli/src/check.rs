@@ -160,6 +160,12 @@ fn migrator(id: &str) -> Result<Migrator, String> {
 }
 
 pub fn check(args: &CheckArgs) -> Outcome {
+    let format = args.format;
+    crate::sandbox::on_abort(move |why| {
+        if let Some(report) = output::render_failure(format, why) {
+            emit(&report);
+        }
+    });
     let result =
         settings(&args.common, args.base.as_ref()).and_then(|s| run_check(&s).map(|r| (s, r)));
     match result {
@@ -461,6 +467,12 @@ fn run_history(args: &HistoryArgs, s: &Settings) -> Result<History, String> {
 /// `migate rehearse`, in the release job: the pending migrations on a copy of production, timed, with the copy's own
 /// history compared with the repository and the ledger. Credentials in any message are hidden.
 pub fn rehearse(args: &RehearseArgs) -> Outcome {
+    let format = args.format;
+    crate::sandbox::on_abort(move |why| {
+        if let Some(report) = output::render_failure(format, why) {
+            emit(&report);
+        }
+    });
     match settings(&args.common, None).and_then(|s| run_rehearse(&s).map(|r| (s, r))) {
         Ok((s, (mut findings, files, r))) => {
             for f in &mut findings {

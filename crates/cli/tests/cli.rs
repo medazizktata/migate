@@ -5729,3 +5729,21 @@ fn postgres_a_prepared_statement_naming_a_dropped_column_is_mg814_error() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(!out.contains("MG814"), "{out}");
 }
+
+#[test]
+fn a_run_past_its_time_limit_still_prints_its_json_and_sarif() {
+    // A CI step that reads the machine output must not get an empty file when the run is stopped.
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    r.write(
+        "migate.toml",
+        &SANDBOX_TOML.replace("test = ", "timeout = \"2s\"\nsetup = \"sleep 6\"\ntest = "),
+    );
+    r.commit("slow setup");
+    for format in ["json", "sarif"] {
+        let out = r.migate(&["check", "--format", format]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(3), "{text}");
+        let doc: serde_json::Value = serde_json::from_str(&text).expect(&text);
+        assert!(text.contains("passed its time limit"), "{format}: {doc}");
+    }
+}
