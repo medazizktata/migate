@@ -280,6 +280,9 @@ pub enum ColumnUse {
     UsedAt(Vec<(String, u32)>),
     /// Used by every model unless told otherwise (Rails without ignored_columns).
     UsedByDefault,
+    /// Named in a file that names the table too, but farther from it than the migrator's window: a use that cannot
+    /// be ruled out, at these places.
+    MaybeAt(Vec<(String, u32)>),
 }
 
 /// One migrator, read from its data file and validated.
@@ -532,6 +535,7 @@ impl Migrator {
         ))
         .expect("an escaped name is a valid pattern");
         let mut hits = Vec::new();
+        let mut maybe = Vec::new();
         let mut listed = None;
         for (path, text) in files {
             if !globs.iter().any(|g| g.is_match(path))
@@ -590,16 +594,21 @@ impl Migrator {
                         .any(|l| names_table.is_match(l))
                 };
                 if patterns.iter().any(|p| p.is_match(line))
-                    && def.table_within.is_none_or(near)
                     && in_table.as_ref().is_none_or(|inside| inside[n])
                 {
-                    hits.push((path.clone(), u32::try_from(n + 1).unwrap_or(u32::MAX)));
+                    let at = (path.clone(), u32::try_from(n + 1).unwrap_or(u32::MAX));
+                    if def.table_within.is_none_or(near) {
+                        hits.push(at);
+                    } else if names_table.is_match(text) {
+                        maybe.push(at);
+                    }
                 }
             }
         }
         match (def.mode.as_str(), hits.is_empty()) {
             ("unless", true) => ColumnUse::UsedByDefault,
             ("unless", false) => ColumnUse::NotUsed,
+            (_, true) if !maybe.is_empty() => ColumnUse::MaybeAt(maybe),
             (_, true) => listed.map_or(ColumnUse::NotUsed, ColumnUse::OnlyGenerated),
             _ => ColumnUse::UsedAt(hits),
         }
@@ -1343,7 +1352,7 @@ mod tests {
             ),
             ColumnUse::UsedByDefault
         );
-        // Raw SQL: tests, schema dumps and a table named far away are not the code serving traffic.
+        // Raw SQL: tests and schema dumps are not the code serving traffic.
         let test = "apps/server/__tests__/users.test.ts";
         assert_eq!(
             used(
@@ -1364,10 +1373,11 @@ mod tests {
             ),
             ColumnUse::NotUsed
         );
+        // A table named far away is no certain use, but no certain non-use either: a possible use (a warning).
         let far = format!("const t = 'users';\n{}const legacy = 1;\n", "\n".repeat(10));
         assert_eq!(
             used("wrangler-d1", &[(q, far.as_str())], "users", "legacy"),
-            ColumnUse::NotUsed
+            ColumnUse::MaybeAt(vec![(q.to_string(), 12)])
         );
         // Supabase's generated types list every column under its table, used or not; code naming one still counts.
         let types = "lib/database.types.ts";

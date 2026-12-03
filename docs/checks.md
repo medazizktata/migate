@@ -28,7 +28,7 @@ only a running process's cached list still names goes unseen (the pre-boot mode 
 | Drizzle | a schema file naming the table has it as a string | raw SQL, a column named in another file than its table |
 | Django | `models.py` has the field (a foreign key's without `_id`) or a `db_column` | `extra()`, raw SQL, models outside `models.py` |
 | Payload | a collection or global has the field (camelCase) | nested groups and arrays (their columns carry a prefix) |
-| Wrangler D1, Supabase, dbmate | the app's source has its name in a file that also names its table (Supabase's generated types do not count) | SQL built at run time; a field read off a row in a file that does not name the table (`user.name`: when the generated types list the column, its MG201 says to regenerate them and run the type checker); a name shared with another table can mislead it |
+| Wrangler D1, Supabase, dbmate | the app's source has its name within three lines of its table's name (Supabase's generated types do not count); farther apart in the same file, it is a possible use, a warning | SQL built at run time; a field read off a row in a file that does not name the table (`user.name`: when the generated types list the column, its MG201 says to regenerate them and run the type checker); a name shared with another table can mislead it |
 
 ## Lost and overwritten data
 

@@ -5773,3 +5773,27 @@ fn moving_the_ledger_in_the_same_change_does_not_unfreeze_migrations() {
         "{text}"
     );
 }
+
+#[test]
+fn a_column_named_far_from_its_table_is_a_possible_use() {
+    // The column is named six lines from the table, beyond the migrator's three-line window: no longer silent.
+    let far = r#"import os, sqlite3
+con = sqlite3.connect(os.environ["D1_PATH"])
+print(con.execute("SELECT id FROM users").fetchall())
+#
+#
+#
+#
+FIELDS = ("legacy",)
+"#;
+    let drop = "-- migate: contract drop-column users.legacy -- the app stopped writing it\nALTER TABLE users DROP COLUMN legacy;";
+    let r = sandbox_repo_with(SANDBOX_TOML, far, drop);
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "a warning: {out}{err}");
+    assert!(
+        out.contains("warning MG212")
+            && out.contains("cannot be ruled out")
+            && out.contains("old_app.py:8"),
+        "{out}"
+    );
+}

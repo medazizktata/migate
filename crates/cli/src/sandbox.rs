@@ -611,6 +611,23 @@ pub fn run(
                     }
                     continue;
                 }
+                migate_migrators::ColumnUse::MaybeAt(at) => {
+                    findings.push(Finding::new(
+                        "MG212",
+                        Severity::Warning,
+                        format!("{}.{table}.{}", o.namespace, o.name),
+                        format!(
+                            "dropped, and the version at {base} names it in a file that names {table} too, farther \
+                             from it than its migrator's patterns look, so a use cannot be ruled out: {}",
+                            at.iter()
+                                .take(3)
+                                .map(|(p, l)| format!("{p}:{l}"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    ));
+                    continue;
+                }
                 _ => continue,
             };
             findings.push(Finding::new(

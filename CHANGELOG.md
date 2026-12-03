@@ -29,6 +29,9 @@
   SQLite `[...]` or backtick identifiers, a non-breaking space, a JavaScript regex literal, a Ruby heredoc, or a
   change of Python indentation. Python's line structure now counts as code, so a comment-only edit to a Python
   migration recorded by an earlier migate reads as MG001 once.
+- **MG212 possible uses:** for Wrangler D1, Supabase and dbmate, a dropped column the old code names in a file that
+  names its table, but farther from it than three lines, is now a warning (a use that cannot be ruled out) instead
+  of nothing.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
