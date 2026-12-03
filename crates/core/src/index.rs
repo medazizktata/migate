@@ -50,15 +50,33 @@ pub fn uncovered(findings: &mut [Finding], changes: &[Change], after: &[Object])
                     .chain(&gone.predicate)
                     .any(|t| whole_words(&t.to_ascii_lowercase(), &name).next().is_some())
         };
-        if on_table.is_empty() || !columns.iter().all(kept) || changes.iter().any(in_text) {
+        // The leading key columns the table keeps. When a later one was dropped, the index went with it, and the
+        // queries on the kept lead lost it all the same: judge that lead.
+        let lead = gone
+            .parts
+            .iter()
+            .take_while(|p| matches!(p, IndexPart::Column { name, .. } if kept(&name.as_str())))
+            .count();
+        let lost_with_column = !columns.iter().all(kept);
+        if on_table.is_empty() || (lost_with_column && lead == 0) || changes.iter().any(in_text) {
             continue;
         }
         let key = |p: &IndexPart| match p {
             IndexPart::Column { name, .. } => (false, name.clone()),
             IndexPart::Expression { sql, .. } => (true, sql.clone()),
         };
-        let wanted: Vec<_> = gone.parts.iter().map(key).collect();
-        let plain = columns.len() == gone.parts.len()
+        let wanted: Vec<_> = gone
+            .parts
+            .iter()
+            .take(if lost_with_column {
+                lead
+            } else {
+                gone.parts.len()
+            })
+            .map(key)
+            .collect();
+        let columns: Vec<&str> = columns.into_iter().take(wanted.len()).collect();
+        let plain = columns.len() == wanted.len()
             && gone.predicate.is_none()
             && gone.method.as_deref().is_none_or(|m| m == "btree");
         let by = on_table.iter().find(|a| match &a.detail {
@@ -304,6 +322,40 @@ mod tests {
             .into_iter()
             .map(|f| (f.rule, f.severity, f.message))
             .collect()
+    }
+
+    #[test]
+    fn an_index_lost_with_a_dropped_column_is_a_warning_when_nothing_serves_its_lead() {
+        // t_a_b_idx (a, b) goes with column b; queries on a lose their index unless another starts with a.
+        let start: Vec<Object> = base()
+            .into_iter()
+            .filter(|o| o.name != "t_a_idx")
+            .chain([index("t_a_b_idx", &["a", "b"])])
+            .collect();
+        let found = |extra: Vec<Object>| {
+            let head: Vec<Object> = start
+                .iter()
+                .filter(|o| o.name != "b" && o.name != "t_a_b_idx")
+                .cloned()
+                .chain(extra)
+                .collect();
+            let (b, h) = (snap(start.clone()), snap(head));
+            let changes = diff(&b, &h);
+            let mut found = crate::diff::classify(&changes);
+            uncovered(&mut found, &changes, h.objects());
+            found
+                .into_iter()
+                .filter(|f| f.rule == "MG402")
+                .map(|f| (f.severity, f.message))
+                .collect::<Vec<_>>()
+        };
+        let lost = found(vec![]);
+        assert_eq!(lost.len(), 1);
+        assert_eq!(lost[0].0, Severity::Warning, "{}", lost[0].1);
+        assert!(lost[0].1.contains("read the whole table"), "{}", lost[0].1);
+        // Another index starting with a still serves them: a note.
+        let served = found(vec![index("t_a_idx", &["a"])]);
+        assert_eq!(served[0].0, Severity::Note, "{}", served[0].1);
     }
 
     #[test]
