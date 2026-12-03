@@ -51,9 +51,15 @@ pub fn compare(applied: &[String], repo: &[Migration], ledger: &Ledger) -> Vec<F
         }
     }
     for id in ledger.keys() {
-        let ran = applied
-            .iter()
-            .any(|value| value == id || repo.iter().any(|m| &m.id == id && records(value, m)));
+        // With the migration's file gone, a history that stores versions still names it: the id starts with the
+        // version and a separator (`20260101000000` in `20260101000000_init`).
+        let names_id = |value: &str| {
+            id.strip_prefix(value)
+                .is_some_and(|rest| rest.starts_with(['_', '-', '.']))
+        };
+        let ran = applied.iter().any(|value| {
+            value == id || names_id(value) || repo.iter().any(|m| &m.id == id && records(value, m))
+        });
         if !ran {
             out.push(Finding::new(
                 "MG012",
@@ -85,6 +91,27 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_deleted_file_is_mg010_and_production_still_ran_it() {
+        // The history stores the version; the ledger the full id. With the file gone, they still name one migration.
+        let found = compare(
+            &["20260101000000".to_string()],
+            &[],
+            &ledger(&["20260101000000_init"]),
+        );
+        assert_eq!(rules(&found), [("MG010", "20260101000000")]);
+        // A ledger id whose version production never ran is still MG012.
+        let found = compare(
+            &["20260101000000".to_string()],
+            &[],
+            &ledger(&["20260102000000_other"]),
+        );
+        assert!(
+            rules(&found).contains(&("MG012", "20260102000000_other")),
+            "{found:?}"
+        );
     }
 
     fn rules(f: &[Finding]) -> Vec<(&str, &str)> {
