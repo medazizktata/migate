@@ -329,6 +329,11 @@ fn run(args: &InitArgs, ask: &mut Ask) -> Result<Answers, String> {
         "# migate's settings, first written by `migate init`. Every setting:\n\
          # https://github.com/medazizktata/migate/blob/main/docs/guides/sandbox.md\n",
     );
+    // Pinned to this migate or newer, so an older one in CI refuses instead of judging by older rules.
+    text += &format!(
+        "required_version = {}\n",
+        quoted(&format!(">={}", env!("CARGO_PKG_VERSION")))
+    );
     text += &format!("migrator = {}\n", quoted(&migrator.id));
     if let Some(b) = &base {
         text += &format!("base = {}\n", quoted(b));

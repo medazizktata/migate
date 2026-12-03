@@ -48,6 +48,7 @@ Without configuration, `migate check` checks the migration files against the led
 database. To run the primary check, add a `[sandbox]` section to `migate.toml`:
 
 ```toml
+required_version = ">=0.1"                 # another migate refuses to run (exit 3), so CI cannot judge by older rules
 migrator = "drizzle"
 base = "origin/main"
 

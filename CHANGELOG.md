@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`required_version` in `migate.toml`** (`">=0.2"`, `">=0.2, <0.4"`): any other migate exits 3 and says which version
+  the project needs, so a CI runner on an older migate cannot pass a change by older rules. A requirement migate
+  cannot read is exit 3 too. `migate init` writes `>=` the version that ran it.
 - **Prisma migrations in renamed folders are read** (`prisma/migrations/01_init/`, not only the timestamped names
   `migrate dev` writes), in Prisma's own order, by name: a project that renamed them was not checkable (exit 3).
   A migration whose name sorts before one production ran is now MG004 even when its number is higher (`10_b` runs

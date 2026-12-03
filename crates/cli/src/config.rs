@@ -1,6 +1,7 @@
 //! `migate.toml`: the project's settings, so the flags need not be typed every time. Flags win over the file.
 //!
 //! ```toml
+//! required_version = ">=0.2"                  # optional: an older or newer migate refuses to run (exit 3)
 //! migrator = "payload"
 //! ledger = "db/migate-ledger.json"            # relative to the project directory
 //! base = "origin/main"
@@ -42,6 +43,9 @@ use serde::Deserialize;
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// The migate versions this project's settings and verdicts are for (`>=0.2`, `>=0.2, <0.4`): any other version
+    /// exits 3, so a CI runner on an old migate cannot pass a change the project's own version would fail.
+    pub required_version: Option<String>,
     pub migrator: Option<String>,
     pub ledger: Option<String>,
     /// How the ledger file stores entries: "migate" (the default) or "sha256", a project's own `{name: sha256 of the
@@ -188,16 +192,104 @@ pub fn load(root: &Path, explicit: Option<&Path>) -> Result<Config, String> {
         Some(p) => (p.to_path_buf(), true),
         None => (root.join("migate.toml"), false),
     };
-    match fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == ErrorKind::NotFound && !required => Ok(Config::default()),
-        Err(e) => Err(format!("{}: {e}", path.display())),
+    let cfg: Config = match fs::read_to_string(&path) {
+        Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
+        Err(e) if e.kind() == ErrorKind::NotFound && !required => Config::default(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    if let Some(requirement) = &cfg.required_version {
+        let version = env!("CARGO_PKG_VERSION");
+        if !meets(requirement, version)
+            .map_err(|e| format!("{}: required_version: {e}", path.display()))?
+        {
+            return Err(format!(
+                "{}: this project needs migate {requirement} (required_version), and this is migate {version}: \
+                 install a matching migate, or change required_version",
+                path.display()
+            ));
+        }
     }
+    Ok(cfg)
+}
+
+/// Whether `version` (`0.1.0`) meets `requirement`: comma-separated clauses, each `>=`, `>`, `<=`, `<` or `==` and a
+/// version of one to three numbers (`>=0.2`, `>=0.2, <0.4`); a bare version means `==`. Anything else is an error,
+/// never a pass: a requirement migate cannot read is one it cannot say it meets.
+pub fn meets(requirement: &str, version: &str) -> Result<bool, String> {
+    fn parse(v: &str) -> Option<[u64; 3]> {
+        let parts: Vec<&str> = v.trim().split('.').collect();
+        if parts.len() > 3 {
+            return None;
+        }
+        let mut out = [0; 3];
+        for (slot, part) in out.iter_mut().zip(&parts) {
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            *slot = part.parse().ok()?;
+        }
+        Some(out)
+    }
+    let have = parse(version).ok_or_else(|| format!("`{version}` is not a version"))?;
+    let mut met = true;
+    for clause in requirement.split(',') {
+        let clause = clause.trim();
+        let (op, rest) = ["==", ">=", "<=", ">", "<"]
+            .iter()
+            .find_map(|op| clause.strip_prefix(op).map(|rest| (*op, rest)))
+            .unwrap_or(("==", clause));
+        let want = parse(rest).ok_or_else(|| {
+            format!("`{requirement}` is not a version requirement (for example \">=0.2\" or \">=0.2, <0.4\")")
+        })?;
+        met &= match op {
+            ">=" => have >= want,
+            ">" => have > want,
+            "<=" => have <= want,
+            "<" => have < want,
+            _ => have == want,
+        };
+    }
+    Ok(met)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::duration;
+    use super::{duration, meets};
+
+    #[test]
+    fn version_requirements() {
+        for (req, ok) in [
+            (">=0.1", true),
+            (">=0.1.0", true),
+            (">0.1", false),
+            (">=0.2", false),
+            ("<0.2", true),
+            ("<=0.1.0", true),
+            ("==0.1.0", true),
+            ("0.1", true),
+            ("0.1.1", false),
+            (">=0.1, <0.2", true),
+            (" >= 0.1 ,<0.1.1 ", true),
+            (">=0.1, <0.1", false),
+        ] {
+            assert_eq!(meets(req, "0.1.0"), Ok(ok), "{req}");
+        }
+        // Ten sorts after nine as a number, not as text.
+        assert_eq!(meets(">=0.9", "0.10.0"), Ok(true));
+        for bad in [
+            "",
+            "banana",
+            ">=",
+            ">=0.1.2.3",
+            "~0.1",
+            ">=0.1,",
+            "^0.1",
+            ">=0.-1",
+            ">=v0.1",
+        ] {
+            assert!(meets(bad, "0.1.0").is_err(), "{bad}");
+        }
+    }
     use std::time::Duration;
 
     #[test]

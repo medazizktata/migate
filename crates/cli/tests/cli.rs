@@ -6553,7 +6553,8 @@ fn init_writes_what_the_repository_shows_without_asking() {
             .filter(|l| !l.starts_with('#'))
             .collect::<Vec<_>>()
             .join("\n"),
-        "migrator = \"supabase\"\nbase = \"main\"\n\n[sandbox]\nengine = \"postgres\"\n\
+        format!("required_version = \">={}\"\n", env!("CARGO_PKG_VERSION"))
+            + "migrator = \"supabase\"\nbase = \"main\"\n\n[sandbox]\nengine = \"postgres\"\n\
          setup = \"pnpm install --frozen-lockfile\"\ntest = \"pnpm test\""
     );
     assert!(
@@ -6816,4 +6817,53 @@ fn prisma_migration_folders_with_any_name_are_read_in_prismas_order() {
     let (code, out, _) = r.check("prisma");
     assert_ne!(code, 3, "{out}");
     assert!(out.contains("MG004") && out.contains("10_more"), "{out}");
+}
+
+#[test]
+fn a_project_that_needs_another_migate_version_is_never_checked() {
+    let r = rails();
+    let version = env!("CARGO_PKG_VERSION");
+    // A newer migate than this one: every command that reads migate.toml refuses (exit 3), and says which.
+    r.write(
+        "migate.toml",
+        "required_version = \">=99\"\nmigrator = \"rails\"\n",
+    );
+    for args in [
+        &["check", "--base", "main"][..],
+        &["ledger", "record", "--all"],
+        &["history", "--history-command", "true"],
+    ] {
+        let out = r.migate(args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {err}");
+        assert!(
+            err.contains(">=99") && err.contains(&format!("this is migate {version}")),
+            "{args:?}: {err}"
+        );
+    }
+    // JSON output says so too: no clean document from a run that never checked.
+    let out = r.migate(&["check", "--base", "main", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("\"findings\": []"));
+    // This version, or a range holding it, runs as usual.
+    for ok in [
+        format!(">={version}"),
+        ">=0.1, <99".to_string(),
+        version.to_string(),
+    ] {
+        r.write(
+            "migate.toml",
+            &format!("required_version = \"{ok}\"\nmigrator = \"rails\"\n"),
+        );
+        let (code, out, err) = r.check("rails");
+        assert_eq!(code, 0, "{ok}: {out}{err}");
+    }
+    // A requirement migate cannot read is no pass either.
+    r.write(
+        "migate.toml",
+        "required_version = \"^0.1\"\nmigrator = \"rails\"\n",
+    );
+    let (code, _, err) = r.check("rails");
+    assert_eq!(code, 3);
+    assert!(err.contains("is not a version requirement"), "{err}");
 }
