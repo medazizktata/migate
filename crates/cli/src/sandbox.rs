@@ -74,6 +74,11 @@ pub fn run(
             .postgres
             .as_deref()
             .unwrap_or(&migrator.history.query),
+        Engine::Mysql => migrator
+            .history
+            .mysql
+            .as_deref()
+            .unwrap_or(&migrator.history.query),
         Engine::Sqlite => &migrator.history.query,
     };
     // The migrator's location goes with its own command; a project that replaces the command says where it writes.
@@ -129,7 +134,11 @@ pub fn run(
         s
     };
 
-    let command = cfg.migrate.as_deref().unwrap_or(&migrator.migrate.command);
+    let tool_command = match (cfg.engine, &migrator.migrate.mysql) {
+        (Engine::Mysql, Some(command)) => command,
+        _ => &migrator.migrate.command,
+    };
+    let command = cfg.migrate.as_deref().unwrap_or(tool_command);
     if command.contains("{database}") && cfg.database_name.is_none() {
         return Err(format!(
             "the {} migrate command needs the database's name: set `database_name` under [sandbox] in migate.toml \
@@ -243,12 +252,12 @@ pub fn run(
         host_table(t.rsplit('.').next().unwrap_or(t))
     }));
     // A COMMIT that ends the transaction the migration tool runs the file in (MG807), or on PostgreSQL a BEGIN no
-    // statement ends where the tool runs none (MG808).
+    // statement ends where the tool runs none (MG808). Not on MySQL, which commits each DDL statement on its own.
     let postgres = matches!(cfg.engine, Engine::Postgres);
     too_new.extend(
         added
             .iter()
-            .filter(|(p, _)| p.ends_with(".sql"))
+            .filter(|(p, _)| p.ends_with(".sql") && cfg.engine != Engine::Mysql)
             .filter_map(|(p, text)| match migrator.wrapped(postgres, text) {
                 Some(wrapped) => {
                     migate_core::transaction::committed_early(p, text, wrapped, &migrator.name)
@@ -497,6 +506,18 @@ pub fn run(
                 .to_string(),
         ));
     }
+    if cfg.engine == Engine::Mysql {
+        findings.push(Finding::new(
+            "MG801",
+            Severity::Note,
+            "MySQL sandbox",
+            "not checked on MySQL: lock waits and index builds that block writes (MG411, MG414), table rewrites \
+             (MG412; MG206 and MG208 stay warnings), the binary log the migrations write (MG413), statements a \
+             running app keeps prepared (MG814), and a migration ending its tool's transaction (MG807, MG808): MySQL \
+             commits each DDL statement on its own, so a migration that fails partway stays partly applied"
+                .to_string(),
+        ));
+    }
     findings.extend(migate_core::lock::unguarded(&locks));
     findings.extend(migate_core::lock::index_builds(&locks));
     findings.extend(migate_core::wal::heavy(wal_written, table_bytes));
@@ -693,7 +714,12 @@ pub fn run(
     for v in after.objects().iter().filter(|o| o.kind() == Kind::View) {
         let name = format!("{}.{}", v.namespace, v.name);
         if rows_before.contains_key(&name) && !rows_after.contains_key(&name) {
-            let quoted = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+            let q = if cfg.engine == Engine::Mysql {
+                '`'
+            } else {
+                '"'
+            };
+            let quoted = |s: &str| format!("{q}{}{q}", s.replace(q, &format!("{q}{q}")));
             let sql = format!("select 1 from {}.{}", quoted(&v.namespace), quoted(&v.name));
             rows_after.insert(name, db.count_rows(&sql)? as u64);
         }
@@ -891,7 +917,7 @@ pub fn run(
 fn history_table(query: &str) -> Option<String> {
     let mut words = query.split_whitespace();
     words.find(|w| w.eq_ignore_ascii_case("from"))?;
-    let name = words.next()?.rsplit('.').next()?.trim_matches('"');
+    let name = words.next()?.rsplit('.').next()?.trim_matches(['"', '`']);
     (!name.is_empty()).then(|| name.to_string())
 }
 

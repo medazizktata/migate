@@ -10,7 +10,8 @@ use migate_migrators::tools;
 use crate::config::{Engine, Sandbox};
 
 /// The throwaway database for one run, in `dir`: a file for SQLite (`database` is where the project's tool writes
-/// it, when that is not the file migate names), a server for PostgreSQL, started through `spawn`.
+/// it, when that is not the file migate names), a server for PostgreSQL, started through `spawn`, a container for
+/// MySQL.
 pub fn start(
     cfg: &Sandbox,
     dir: &Path,
@@ -22,7 +23,12 @@ pub fn start(
             return Err("`settings` under [sandbox] apply to a PostgreSQL sandbox only".into());
         }
         Engine::Sqlite if cfg.image.is_some() => {
-            return Err("`image` under [sandbox] applies to a PostgreSQL sandbox only".into());
+            return Err(
+                "`image` under [sandbox] applies to a PostgreSQL or MySQL sandbox only".into(),
+            );
+        }
+        Engine::Mysql if !cfg.settings.is_empty() => {
+            return Err("`settings` under [sandbox] apply to a PostgreSQL sandbox only".into());
         }
         Engine::Sqlite => Box::new(migate_engine_sqlite::Throwaway::new(
             dir.join("sandbox.db"),
@@ -43,13 +49,18 @@ pub fn start(
                 spawn,
             )?,
         }),
+        Engine::Mysql => Box::new(migate_engine_mysql::Server::container(
+            dir,
+            cfg.image.as_deref().unwrap_or(migate_engine_mysql::IMAGE),
+        )?),
     })
 }
 
 /// Stop what a killed run's database left running in `dir` (the folder `start` was given), before the folder goes:
-/// a PostgreSQL server outlives the run that started it; a SQLite file leaves nothing running.
+/// a PostgreSQL server or a MySQL container outlives the run that started it; a SQLite file leaves nothing running.
 /// Whether what the run left is gone; `false` when a copy's `destroy` failed, so its record must be kept.
 pub fn stop_left_behind(dir: &Path) -> bool {
+    migate_engine_mysql::stop_left_container(dir);
     migate_engine_postgres::stop_left_server(dir)
 }
 

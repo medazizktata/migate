@@ -6160,3 +6160,315 @@ fn a_killed_rehearsals_copy_is_kept_on_record_until_destroy_works() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(copies(&url), "0", "the killed run's copy was forgotten");
 }
+
+// The sandbox run on the MySQL engine: a container per run, migrated by a small script through the container's own
+// client (`{mysql}`), so the machine needs no MySQL install.
+const MY_APPLY: &str = r#"set -e
+$MYSQL --execute="create table if not exists d1_migrations (id int auto_increment primary key, name varchar(255) unique)"
+for f in migrations/*.sql; do
+  n=$(basename "$f")
+  [ -n "$($MYSQL --skip-column-names --execute="select 1 from d1_migrations where name = '$n'")" ] && continue
+  $MYSQL < "$f"
+  $MYSQL --execute="insert into d1_migrations (name) values ('$n')"
+done
+"#;
+
+const MY_OLD_APP: &str = r#"$MYSQL --execute="insert into users (email, legacy) values ('a@b.c', 'x'); select id, email, legacy from users"
+"#;
+
+/// The image the MySQL tests run: on the machine they were written on already; another one pulls it.
+const MY_IMAGE: &str = "mysql:8.4";
+
+/// The MySQL sandbox, its migrate command first copying the run's container name to `named`.
+fn my_toml(named: &std::path::Path, extra: &str) -> String {
+    format!(
+        "migrator = \"wrangler-d1\"\nbase = \"main\"\n[sandbox]\nengine = \"mysql\"\n\
+         migrate = \"cat {{dir}}/mysql-container > {} && sh apply.sh\"\n\
+         env = {{ MYSQL = \"{{mysql}}\" }}\ntest = \"sh old_app.sh\"\nimage = \"{MY_IMAGE}\"\n{extra}",
+        named.display()
+    )
+}
+
+/// A repository whose first migration creates `users` and whose pull request adds `second`; the run's container name
+/// lands in the returned file.
+fn my_repo(second: &str) -> (Repo, PathBuf) {
+    my_repo_from(
+        "create table users (id int auto_increment primary key, email varchar(200) not null, legacy text);",
+        second,
+    )
+}
+
+fn my_repo_from(first: &str, second: &str) -> (Repo, PathBuf) {
+    let r = Repo::new();
+    let named = r.dir.join("container-name");
+    r.write("migate.toml", &my_toml(&named, ""));
+    r.write("apply.sh", MY_APPLY);
+    r.write("old_app.sh", MY_OLD_APP);
+    r.write("migrations/0001_init.sql", first);
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write("migrations/0002_change.sql", second);
+    r.commit("change");
+    (r, named)
+}
+
+#[test]
+fn mysql_catches_a_dropped_column_the_old_version_reads() {
+    let (r, named) = my_repo("alter table users drop column legacy;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG201")
+            && l.contains("migate.users.legacy")),
+        "{out}"
+    );
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG810")
+            && out.contains("Unknown column 'legacy'")),
+        "{out}"
+    );
+    assert!(
+        format!("{out}{err}").contains("sandbox: mysql 8.4"),
+        "{out}{err}"
+    );
+    let name = fs::read_to_string(&named).unwrap();
+    assert!(!container_exists(name.trim()), "{name} outlived the run");
+}
+
+#[test]
+fn mysql_passes_a_safe_added_column_and_says_what_it_did_not_check() {
+    let (r, named) = my_repo("alter table users add column nickname text;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("MG210") && out.contains("migate.users.nickname"),
+        "{out}"
+    );
+    assert!(
+        out.lines().any(|l| l.starts_with("note")
+            && l.contains("MG801")
+            && l.contains("not checked on MySQL")
+            && l.contains("MG411")),
+        "{out}"
+    );
+    assert!(!out.contains("MG810"), "{out}");
+    let name = fs::read_to_string(&named).unwrap();
+    assert!(!container_exists(name.trim()), "{name} outlived the run");
+    // Settings are PostgreSQL's: refused before any container starts.
+    r.write(
+        "migate.toml",
+        &my_toml(&named, "settings = { lock_timeout = \"5s\" }\n"),
+    );
+    r.commit("settings");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(err.contains("`settings`"), "{err}");
+}
+
+#[test]
+fn mysql_a_migration_that_deletes_the_rows_the_old_tests_wrote_is_mg105() {
+    let (r, _) = my_repo("delete from users where email = 'a@b.c';");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("error") && l.contains("MG105") && l.contains("migate.users")),
+        "{out}"
+    );
+    assert!(!out.contains("MG810"), "{out}");
+}
+
+#[test]
+fn mysql_rows_a_view_now_stands_in_for_are_counted_through_it() {
+    // Dropped, and a view under its name over a new, empty table: the rows are gone, read through the view.
+    let first = "create table users (id int auto_increment primary key, email varchar(200) not null, legacy text);\n\
+        create table notes (id int primary key, body text);\n\
+        insert into notes values (1, 'a'), (2, 'b');";
+    let (r, _) = my_repo_from(
+        first,
+        "drop table notes;\ncreate table pages (id int primary key, body text);\n\
+         create view notes as select * from pages;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG105")
+            && l.contains("migate.notes")
+            && l.contains("2 rows before the migrations, 0 after")),
+        "{out}"
+    );
+}
+
+#[test]
+fn mysql_a_container_goes_on_an_interrupt_the_time_limit_or_a_kill() {
+    for how in ["interrupt", "time limit", "kill"] {
+        let (r, named) = my_repo("alter table users add column nickname text;");
+        let own_tmp = std::env::temp_dir().join(format!(
+            "migate-mysql-{}-{}",
+            std::process::id(),
+            how.replace(' ', "-")
+        ));
+        let _gone = Gone(own_tmp.clone());
+        fs::create_dir_all(&own_tmp).unwrap();
+        let started = r.dir.join("started");
+        let limit = if how == "time limit" {
+            "timeout = \"40s\"\n"
+        } else {
+            ""
+        };
+        r.write(
+            "slow.toml",
+            &my_toml(&named, limit).replace(
+                "test = \"sh old_app.sh\"",
+                &format!("test = \"touch {} && sleep 90\"", started.display()),
+            ),
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_migate"))
+            .current_dir(&r.dir)
+            .args(["check", "--config", "slow.toml"])
+            .env("TMPDIR", &own_tmp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // MySQL starts slower than PostgreSQL, and a busy daemon has held a container in Created for a minute.
+        for _ in 0..2400 {
+            if started.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(started.exists(), "{how}: the tests never started");
+        let name = fs::read_to_string(&named).unwrap();
+        let name = name.trim();
+        assert!(
+            container_exists(name),
+            "{how}: the container runs before (the precondition)"
+        );
+        if how == "kill" {
+            child.kill().unwrap(); // SIGKILL: no handler runs
+            child.wait().unwrap();
+            assert!(
+                container_exists(name),
+                "a killed run's container keeps running (the precondition)"
+            );
+            let (code, out, err) = sandbox_check(&r, &[("TMPDIR", &*own_tmp.to_string_lossy())]);
+            assert_eq!(code, 0, "{out}{err}");
+        } else {
+            if how == "interrupt" {
+                assert!(
+                    Command::new("kill")
+                        .args(["-TERM", &child.id().to_string()])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            let out = child.wait_with_output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(3), "{how}: {err}");
+            if how == "time limit" {
+                assert!(err.contains("time limit"), "{err}");
+            }
+        }
+        assert!(!container_exists(name), "{how}: {name} outlived the run");
+    }
+}
+
+#[test]
+fn mysql_a_container_a_dead_run_left_is_removed_by_the_next() {
+    // A cancel while `docker run` created the container left it: the next MySQL run removes what dead runs left.
+    let orphan = format!("migate-999999-myorphan{}", std::process::id());
+    let made = Command::new("docker")
+        .args([
+            "create",
+            "--name",
+            &orphan,
+            "--label",
+            "migate=sandbox",
+            MY_IMAGE,
+        ])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    assert!(container_exists(&orphan), "the precondition");
+    let (r, _) = my_repo("alter table users add column nickname text;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        !container_exists(&orphan),
+        "the dead run's container is still there"
+    );
+}
+
+#[test]
+fn mysql_dbmate_gets_a_url_its_driver_reads_and_no_transaction_rule() {
+    // A stand-in for dbmate that refuses PostgreSQL's `sslmode`, as its MySQL driver does (it sends the URL's options
+    // to the server as variables), and records versions as dbmate does.
+    let r = Repo::new();
+    let args = r.dir.join("dbmate-args");
+    r.write(
+        "migate.toml",
+        &format!(
+            "migrator = \"dbmate\"\nbase = \"main\"\n[sandbox]\nengine = \"mysql\"\nimage = \"{MY_IMAGE}\"\n\
+             env = {{ MYSQL = \"{{mysql}}\", DBMATE_ARGS = \"{}\" }}\ntest = \"sh old_app.sh\"\n",
+            args.display()
+        ),
+    );
+    r.write(
+        "bin/dbmate",
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$DBMATE_ARGS"
+case "$*" in *sslmode*) echo "Error 1193 (HY000): Unknown system variable 'sslmode'" >&2; exit 1;; esac
+set -e
+$MYSQL --execute="create table if not exists schema_migrations (version varchar(128) primary key)"
+for f in migrations/*.sql; do
+  v=$(basename "$f"); v=${v%%_*}
+  [ -n "$($MYSQL --skip-column-names --execute="select 1 from schema_migrations where version = '$v'")" ] && continue
+  $MYSQL < "$f"
+  $MYSQL --execute="insert into schema_migrations (version) values ('$v')"
+done
+"#,
+    );
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(r.dir.join("bin/dbmate"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    r.write("old_app.sh", MY_OLD_APP);
+    r.write(
+        "migrations/0001_init.sql",
+        "-- migrate:up\ncreate table users (id int auto_increment primary key, email varchar(200) not null, \
+         legacy text);\n-- migrate:down\n",
+    );
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    // A COMMIT inside dbmate's transaction: MG807 on PostgreSQL; MySQL commits each DDL statement anyway.
+    r.write(
+        "migrations/0002_change.sql",
+        "-- migrate:up\nbegin;\nalter table users add column note text;\ncommit;\n-- migrate:down\n",
+    );
+    r.commit("change");
+    let path = format!(
+        "{}:{}",
+        r.dir.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    assert_eq!(code, 0, "{out}{err}");
+    // The note naming what MySQL does not check mentions MG807; no finding is one.
+    assert!(
+        !out.lines()
+            .any(|l| l.split_whitespace().nth(1) == Some("MG807")),
+        "{out}"
+    );
+    let called = fs::read_to_string(&args).unwrap();
+    assert!(
+        called
+            .lines()
+            .all(|l| l.starts_with("--url mysql://root:") && l.ends_with(" up")),
+        "{called}"
+    );
+}

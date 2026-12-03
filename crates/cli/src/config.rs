@@ -10,7 +10,7 @@
 //!
 //! # Optional: migrate a throwaway SQLite database at base and at head, diff the schemas, run the base version's tests.
 //! [sandbox]
-//! engine = "sqlite"                            # or "postgres": a local server, {url} is its connection URL
+//! engine = "sqlite"                            # or "postgres", "mysql": a server, {url} is its connection URL
 //! env = { DATABASE_URL = "sqlite:///{db}" }   # how the project is told where the database is; {db} is its path
 //! database_name = "app"                        # Wrangler D1: the database's name in wrangler.toml
 //! shared = "apps/web/.wrangler"                # a database the project keeps inside its own checkout
@@ -94,10 +94,13 @@ pub enum Engine {
     Sqlite,
     /// A local PostgreSQL server started for the run; `{url}` is its connection URL.
     Postgres,
+    /// A MySQL server in a container (`image`, `mysql:8.4` by default) started for the run; `{url}` is its connection
+    /// URL and `{mysql}` its own client.
+    Mysql,
 }
 
 /// `[sandbox]`. In commands and values, `{db}` is the throwaway SQLite database's path, `{url}` the throwaway Postgres
-/// server's connection URL, and `{dir}` the run's folder.
+/// or MySQL server's connection URL, and `{dir}` the run's folder.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sandbox {
@@ -134,8 +137,9 @@ pub struct Sandbox {
     /// database, it reads every row with the base version's code (Django's `full_clean()` on each, a Rails runner
     /// loading each model) and fails on one it cannot read (MG812).
     pub readback: Option<String>,
-    /// The engine version production runs (`3.37.2` for SQLite, `15` for PostgreSQL), when it differs from the
-    /// sandbox's: syntax production lacks is an error (MG701), and PostgreSQL runs on that major when installed.
+    /// The engine version production runs (`3.37.2` for SQLite, `15` for PostgreSQL, `8.0` for MySQL), when it differs
+    /// from the sandbox's: syntax production lacks is an error (MG701), and PostgreSQL runs on that major when
+    /// installed. MySQL runs on its image's version, and says so (MG806) when that is not production's.
     pub target_version: Option<String>,
     /// PostgreSQL settings production applies outside the migrations, on the role or the connection that runs them
     /// (`lock_timeout = "5s"`): the throwaway server runs every session with them, so the checks see what production
@@ -144,7 +148,8 @@ pub struct Sandbox {
     pub settings: BTreeMap<String, String>,
     /// A PostgreSQL image to run the throwaway database from instead of the machine's own server
     /// (`supabase/postgres:17.6.1.064`), through the `docker` command: its extensions, roles and exact version, as
-    /// production has them. The project's commands connect as `postgres`.
+    /// production has them. The project's commands connect as `postgres`. For MySQL, the image the server runs from
+    /// (`mysql:8.0`; `mysql:8.4` when unset); the project's commands connect as `root`.
     pub image: Option<String>,
     /// A folder (relative to the repository root) to keep every command's full output in, one file per step, since
     /// the run's own folder is removed when it ends. For CI, upload it as an artifact.
