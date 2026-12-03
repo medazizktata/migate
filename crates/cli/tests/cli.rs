@@ -2627,10 +2627,11 @@ fn postgres_attaching_or_detaching_a_partition_is_mg216() {
         let (code, out, err) = sandbox_check(&pg_repo_from(first, second), &[]);
         assert_eq!(code, 0, "{second}: {out}{err}");
         assert!(line(&out, level, says), "{second}: {out}");
-        assert!(
-            !out.contains("MG101") && !out.contains("MG801"),
-            "{second}: {out}"
-        );
+        // No "not checked", the missing ledger's note aside (these fixtures keep no ledger).
+        let unchecked = out
+            .lines()
+            .any(|l| l.contains("MG801") && !l.contains("no ledger"));
+        assert!(!out.contains("MG101") && !unchecked, "{second}: {out}");
     }
     // A column added to a partitioned table: one lock warning, the parent's, not one per partition.
     let (_, out, err) = sandbox_check(
@@ -2840,7 +2841,12 @@ fn postgres_role_settings_and_default_privileges_are_named_as_not_checked() {
         &pg_repo_from(first, "alter table users add column note text;"),
         &[],
     );
-    assert!(!out.contains("MG801"), "{out}{err}");
+    // No "not checked", the missing ledger's note aside (the fixture keeps no ledger).
+    assert!(
+        !out.lines()
+            .any(|l| l.contains("MG801") && !l.contains("no ledger")),
+        "{out}{err}"
+    );
 }
 
 #[test]
