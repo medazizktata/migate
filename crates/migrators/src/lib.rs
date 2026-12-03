@@ -1556,6 +1556,41 @@ mod tests {
     }
 
     #[test]
+    fn dbmate_reads_every_file_it_runs() {
+        // dbmate runs any .sql file whose name starts with digits (pkg/dbmate/db.go: `^(\d+).*\.sql$`).
+        let m = get("dbmate").unwrap().unwrap();
+        let files: Vec<(String, String)> = [
+            "db/migrations/20260101000000-init.sql",
+            "db/migrations/20260102000000_second.sql",
+            "db/migrations/20260103000000.sql",
+        ]
+        .iter()
+        .map(|p| ((*p).to_string(), String::new()))
+        .collect();
+        let read: Vec<(String, String)> = m
+            .migrations(&files)
+            .unwrap()
+            .into_iter()
+            .map(|g| (g.id, g.version))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    "20260101000000-init".to_string(),
+                    "20260101000000".to_string()
+                ),
+                (
+                    "20260102000000_second".to_string(),
+                    "20260102000000".to_string()
+                ),
+                ("20260103000000".to_string(), "20260103000000".to_string()),
+            ]
+        );
+        assert!(!m.matches("db/migrations/readme.sql"));
+    }
+
+    #[test]
     fn prisma_reads_migration_folders() {
         let m = get("prisma").unwrap().unwrap();
         let got = m

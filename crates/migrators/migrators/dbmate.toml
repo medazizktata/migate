@@ -1,9 +1,9 @@
 id = "dbmate"
 name = "dbmate"
-# Files: <migrations dir>/<version>_<name>.sql, each with a `-- migrate:up` and a `-- migrate:down` section; the
-# history table (schema_migrations, or the project's --migrations-table, set with history_query in migate.toml) stores
-# the version.
-path_pattern = '(?:^|/)migrations/(?P<id>(?P<version>\d+)_[^/]+)\.sql$'
+# Files: <migrations dir>/<version><anything>.sql, as dbmate itself reads them (pkg/dbmate/db.go: `^(\d+).*\.sql$`),
+# each with a `-- migrate:up` and a `-- migrate:down` section; the history table (schema_migrations, or the project's
+# --migrations-table, set with history_query in migate.toml) stores the version.
+path_pattern = '(?:^|/)migrations/(?P<id>(?P<version>\d+)[^/]*)\.sql$'
 order = "timestamp-prefix"
 # `dbmate up` applies every pending migration, an older one included, unless run with --strict.
 out_of_order = "warn"
