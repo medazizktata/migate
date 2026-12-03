@@ -255,6 +255,7 @@ impl Server {
         settings: &BTreeMap<String, String>,
     ) -> Result<Server, String> {
         let bin = bindir(None, install_dirs)?;
+        sweep_containers();
         let inspect = || {
             docker(&[
                 "image",
@@ -480,6 +481,38 @@ impl Drop for Server {
 }
 
 /// Remove a run's container and its anonymous data volume (the official image declares one), running or not.
+/// Remove the containers earlier runs left behind: labelled `migate=sandbox`, named `migate-<pid>-...` after a migate
+/// process that no longer runs (a cancel while `docker run` created it, a kill). Another live run's are kept.
+fn sweep_containers() {
+    let Ok(names) = docker(&[
+        "ps",
+        "--all",
+        "--filter",
+        "label=migate=sandbox",
+        "--format",
+        "{{.Names}}",
+    ]) else {
+        return;
+    };
+    for name in names.lines().map(str::trim) {
+        let Some(pid) = name
+            .strip_prefix("migate-")
+            .and_then(|rest| rest.split('-').next())
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let alive = Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !alive {
+            remove_container(name);
+        }
+    }
+}
+
 fn remove_container(name: &str) {
     let _ = Command::new("docker")
         .args(["rm", "--force", "--volumes", name])

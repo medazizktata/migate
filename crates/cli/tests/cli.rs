@@ -5945,3 +5945,44 @@ fn a_command_whose_child_keeps_its_output_open_does_not_hang_the_run() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(err.contains("kept its output open"), "{err}");
 }
+
+#[test]
+fn postgres_a_container_a_dead_run_left_is_removed_by_the_next() {
+    // A cancel while `docker run` created the container left it: the next container run removes what dead runs left.
+    // A pid no live process has, and a name of its own, so an earlier run's leftover cannot clash with it.
+    let orphan = format!("migate-999999-orphan{}", std::process::id());
+    let made = Command::new("docker")
+        .args([
+            "create",
+            "--name",
+            &orphan,
+            "--label",
+            "migate=sandbox",
+            PG_IMAGE,
+        ])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let r = pg_repo("alter table users add column nickname text;");
+    let named = r.dir.join("container-name");
+    r.write("migate.toml", &image_toml(&named, ""));
+    r.commit("image");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    let left = Command::new("docker")
+        .args([
+            "ps",
+            "--all",
+            "--filter",
+            &format!("name={orphan}"),
+            "--format",
+            "{{.Names}}",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&left.stdout).trim(),
+        "",
+        "the dead run's container is still there"
+    );
+}
