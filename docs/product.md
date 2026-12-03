@@ -252,9 +252,9 @@ Name: migate. Licence: Apache-2.0. Language: Rust.
 What an independent audit of commit `0633db7` found the built parts do not do. Each is a limit to plan around, not a
 promise; the tracker holds the full list and the fixes.
 
-- **Exit 0 is not "checked and safe".** Warnings exit 0, and so does a check that had nothing to look at (no
-  `[sandbox]`, no ledger, no row in any table, which an MG801 note reports). Read the summary line: it names the
-  sandbox only when one ran.
+- **Exit 0 is not "checked and safe" by default.** Warnings exit 0, and so does a check that had nothing to look at
+  (no `[sandbox]`, no ledger, no row in any table), each now named by an MG801 note. `--strict` (or `strict = true`)
+  makes every such case exit 2.
 - **Lost data needs rows, and rows are not enough.** The lost-row and lost-value checks count what `seed` and the
   base tests wrote; a suite that deletes its own rows leaves none. An `UPDATE ... WHERE` that overwrites every value
   with another value still passes.
@@ -267,7 +267,6 @@ promise; the tracker holds the full list and the fixes.
   PostgreSQL 17, a `REINDEX`.
 - **At release, MG012 can be wrong** once a recorded migration's file has been removed from the repository: it says
   production has no record of a migration the same output lists as run. The check still fails, as it should.
-- **An interrupted or timed-out run prints no JSON or SARIF**, only exit 3 and a line on stderr.
 - **Supabase on PostgreSQL 18 or later with a `test` cannot be judged** (exit 3) until extension-owned views are left
   out of the emptied-database step.
 

@@ -50,7 +50,8 @@ seed = "pnpm run seed"                     # rows to protect, beside those the t
 test = "pnpm test"                         # the base version's tests, run against the migrated database
 ```
 
-Exit codes: 0 clean, 2 errors found, 3 could not check. `--format json` or `--format sarif` for machines.
+Exit codes: 0 clean, 2 errors found, 3 could not check. Exit 0 allows warnings and "not checked" notes; `--strict`
+makes anything not checked exit 2. `--format json` or `--format sarif` for machines.
 
 ## Documentation
 

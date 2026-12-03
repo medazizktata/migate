@@ -19,6 +19,14 @@
   run are prepared before the migrations and planned again after them: one that names something removed is an
   error, one whose result changed shape (`SELECT *` after an added column, GitLab #5171) a warning. Needs
   `pg_stat_statements`; without it an MG801 note says so.
+- **`--strict`** (or `strict = true` in migate.toml): anything not checked exits 2: no `[sandbox]`, no ledger, the
+  tests not run, no rows, another engine version than production's. The default exit codes are unchanged.
+- **Not-checked results are said:** a project with no ledger gets an MG801 note; an interrupted or timed-out run
+  still prints its JSON or SARIF failure document.
+- **Moving the ledger in a change no longer unfreezes migrations:** the base ledger is read where the base's own
+  `migate.toml` keeps it.
+- **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
+  says the check covers a fixed list of constructs.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
 - **Docs:** unbuilt features marked planned, the Rails pre-boot limit stated, the sandbox's cleared environment and
   `pass_env` documented, and out-of-order migrations described as a warning for five tools.
