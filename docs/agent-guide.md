@@ -14,7 +14,7 @@ Read in this order:
 3. `docs/checks.md` and `cargo run -q -p migate -- rules`: every rule and what it means.
 4. `docs/architecture-decisions/0001-hexagonal-core.md`: where code may live.
 5. `docs/research/README.md` (and the reports it links) and `docs/transcript.md`: the research and the owner's
-   direction. `AGENTS.md` asks for these before proposing anything.
+   direction. `AGENTS.md` asks for these before a change of design, scope or direction; a routine fix can skip them.
 
 Where things are:
 

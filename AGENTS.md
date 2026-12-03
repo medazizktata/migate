@@ -21,8 +21,9 @@ Use `~/.cargo/bin/cargo` when a newer cargo comes first on `PATH`; `scripts/chec
 
 ## Read first
 
-Read `README.md`, then `docs/research/README.md` (and the reports it links) and `docs/transcript.md` before proposing
-anything: they hold the research, the design and the owner's direction (any database and any host; D1 is one host of
+Read `README.md` first. Before proposing a change of design, scope or direction, also read `docs/research/README.md`
+(and the reports it links) and `docs/transcript.md`; a routine fix starts from this file and the guide. They hold the
+research, the design and the owner's direction (any database and any host; D1 is one host of
 the SQLite engine and may be an early plug-in, never the product's identity; PostgreSQL early).
 
 ## Decided: do not reopen, and ask when something is not listed
