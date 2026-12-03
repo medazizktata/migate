@@ -52,7 +52,7 @@ shared = "apps/web/.wrangler"          # where the app keeps its local D1, insid
 database = "{dir}/shared/state/v3/d1/miniflare-D1DatabaseObject/*.sqlite"
 migrate = "pnpm db:migrate"            # the project's own script, run at the repository root
 setup = "pnpm install --frozen-lockfile"
-seed = "pnpm run seed"                 # the only rows the lost-data checks see; the tests' own rows are put back
+seed = "pnpm run seed"                 # rows to protect, beside those the tests leave behind
 test = "pnpm --filter api test:int"
 ```
 

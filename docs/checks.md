@@ -32,8 +32,8 @@ only a running process's cached list still names goes unseen (the pre-boot mode 
 
 ## Lost and overwritten data
 
-Lost data needs rows to be seen, and only the rows `seed` writes are there: the base version's tests run on a copy
-that is put back before the migrations, so without a seed these checks see empty tables. A rebuilt table whose children
+Lost data needs rows to be seen: those `seed` writes and those the base version's tests leave. A suite that deletes its
+own rows leaves none, so set `seed`; with no row anywhere, MG801 says lost data was not checked. A rebuilt table whose children
 cascade on delete is an error even without rows (MG104) when the tool renames a copy into place, as Drizzle does
 (drizzle-orm#4938); Django rebuilds that way too, but only with foreign keys off, so it is exempt. A tool that drops
 the table and creates it again under its own name leaves no trace without rows: Rails 8.1 on SQLite does this, and its

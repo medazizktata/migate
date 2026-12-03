@@ -87,9 +87,8 @@ pub struct Sandbox {
     /// Wrangler D1's database name or binding).
     pub database_name: Option<String>,
     pub setup: Option<String>,
-    /// Run in the base checkout after the base migrations, to put rows in the database: the only rows that show data a
-    /// migration loses, since the base tests run on a copy that is put back (their rows count only where the database
-    /// cannot be copied).
+    /// Run in the base checkout after the base migrations, to put rows in the database; with the rows the base tests
+    /// write, they show data a migration loses. The head tests start again from these rows alone.
     pub seed: Option<String>,
     /// The base version's tests. Run three times: on the database at base (they must pass, or their verdict means
     /// nothing), at head (the check), and after a pass, on the same throwaway database with every table but the migration

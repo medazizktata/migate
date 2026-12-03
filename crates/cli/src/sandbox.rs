@@ -410,10 +410,11 @@ pub fn run(
             return Err(format!("the seed command failed:\n{}", tail(&out)));
         }
     }
-    // Calibration, before the check: the tests must pass on their own version's database.
+    // Calibration, before the check: the tests must pass on their own version's database. The rows they write stay
+    // for the migrations, which the lost-data checks then count; the seeded copy set aside here is put back and
+    // migrated again before the head tests, so a test inserting a fixed id meets no row of its own earlier run.
+    let mut seeded_aside = false;
     if let Some(test) = &cfg.test {
-        // Put back after this run, so the run after the migrations starts from the seeded rows, not from those this
-        // one added: a test inserting a fixed id would fail there for no fault of the migrations.
         let aside = set_aside(&*db);
         eprintln!("migate: running the base version's tests on its own database first");
         let mut out = kept.save("base-test", sh(&vars(test), &base_dir, &env)?)?;
@@ -436,11 +437,13 @@ pub fn run(
                 tail(&out)
             )));
         }
-        if aside {
-            db.put_back()?;
-        }
+        seeded_aside = aside;
     }
     let rows_before = project_keys(db.row_counts()?);
+    let history_table = history_table(history);
+    let no_rows = rows_before
+        .iter()
+        .all(|(table, n)| *n == 0 || table.rsplit('.').next() == history_table.as_deref());
     let unmodelled_before = db.unmodelled()?;
     let privileges_before = db.privileges()?;
     let behind_before = db.sequences_behind()?;
@@ -470,6 +473,16 @@ pub fn run(
         None => None,
     };
     let mut findings = too_new;
+    if no_rows {
+        findings.push(Finding::new(
+            "MG801",
+            Severity::Note,
+            "lost data",
+            "not checked: no table holds a row (no seed, and the base tests left none), so a migration that deletes \
+             rows or blanks values shows nothing; add a `seed`"
+                .to_string(),
+        ));
+    }
     findings.extend(migate_core::lock::unguarded(&locks));
     findings.extend(migate_core::lock::index_builds(&locks));
     findings.extend(migate_core::wal::heavy(wal_written, table_bytes));
@@ -684,7 +697,21 @@ pub fn run(
     // Why the tests' pass proves nothing, when it does not; the schema findings stand either way.
     let mut untested: Option<String> = None;
     match (&cfg.test, migrated) {
-        (Some(test), true) => {
+        (Some(test), true) => 'head: {
+            if seeded_aside {
+                db.put_back()?;
+                eprintln!("migate: migrating the seeded database to HEAD again, for the tests");
+                let again =
+                    kept.save("head-migrate-again", sh(&migrate, &head_dir, &migrate_env)?)?;
+                if !again.status.success() {
+                    untested = Some(format!(
+                        "the head migrations passed on the database the base tests filled but failed on the seeded \
+                         one, so the tests had no migrated database to run on:\n{}",
+                        tail(&again)
+                    ));
+                    break 'head;
+                }
+            }
             let recorded = db.count_rows(history)?;
             // The head version's tests write the rows the readback reads: on the migrated database as it was.
             let aside = cfg.readback.is_some() && set_aside(&*db);
@@ -782,6 +809,16 @@ pub fn run(
         format!("MG813 old-version-run-invalid: {why}. The schema findings stand; the tests judged nothing")
     });
     Ok((findings, engine, untested))
+}
+
+/// The table a migrator's history query reads (`SELECT name FROM d1_migrations` gives `d1_migrations`), without its
+/// schema or quotes. shortcut: reads the word after the first FROM, which every bundled query has; a query of another
+/// shape gives None, and its history table then counts as holding the project's rows.
+fn history_table(query: &str) -> Option<String> {
+    let mut words = query.split_whitespace();
+    words.find(|w| w.eq_ignore_ascii_case("from"))?;
+    let name = words.next()?.rsplit('.').next()?.trim_matches('"');
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Whether the database could be set aside for a test run; when not, the next run meets the rows this one left.

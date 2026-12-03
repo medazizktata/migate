@@ -46,7 +46,7 @@ base = "origin/main"
 [sandbox]
 env = { DATABASE_URL = "file:{db}" }       # the variable your project reads; {db} is the throwaway database
 setup = "pnpm install --frozen-lockfile"   # run in each checkout first
-seed = "pnpm run seed"                     # rows to protect: the lost-data checks see only these
+seed = "pnpm run seed"                     # rows to protect, beside those the tests leave
 test = "pnpm test"                         # the base version's tests, run against the migrated database
 ```
 

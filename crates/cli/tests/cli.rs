@@ -1120,6 +1120,65 @@ fn sandbox_catches_a_data_migration_that_deletes_rows() {
 }
 
 #[test]
+fn sandbox_counts_the_rows_the_old_tests_wrote_without_a_seed() {
+    // No seed: the base tests' own user is the row the migration deletes. Their rows used to be put back unseen.
+    let committing = r#"import os, sqlite3
+con = sqlite3.connect(os.environ["D1_PATH"])
+con.execute("INSERT INTO users (id, email) VALUES (1, 'a@b.c')")
+con.commit()
+print(con.execute("SELECT id, email, legacy FROM users").fetchall())
+"#;
+    let r = sandbox_repo_with(SANDBOX_TOML, committing, "DELETE FROM users;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("MG105")
+            && out.contains("main.users")
+            && out.contains("1 rows before the migrations, 0 after"),
+        "{out}"
+    );
+    // The head tests still start from the seeded database, migrated again: a migration that keeps the base tests'
+    // row must not make the same fixed-id insert collide with it.
+    let r = sandbox_repo_with(
+        SANDBOX_TOML,
+        committing,
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG810"), "{out}");
+}
+
+#[test]
+fn sandbox_says_lost_data_was_not_checked_when_no_table_holds_rows() {
+    // Neither a seed nor the tests write a row, so a migration deleting data would show nothing: say so.
+    let reader = r#"import os, sqlite3
+print(sqlite3.connect(os.environ["D1_PATH"]).execute("SELECT id, email, legacy FROM users").fetchall())
+"#;
+    let r = sandbox_repo_with(
+        SANDBOX_TOML,
+        reader,
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("note    MG801") && out.contains("no table holds a row"),
+        "{out}"
+    );
+    // With a seed there are rows to protect, and no such note.
+    let seeded = SANDBOX_TOML.replace("test = ", "seed = \"python3 seed.py\"\ntest = ");
+    let r = sandbox_repo_with(
+        &seeded,
+        reader,
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("no table holds a row"), "{out}");
+}
+
+#[test]
 fn sandbox_catches_a_rebuild_that_cascade_deletes_children() {
     // drizzle-orm#4938: SQLite's copy-and-swap rebuild of a parent drops it, and ON DELETE CASCADE empties the child.
     let first = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL, legacy TEXT);
