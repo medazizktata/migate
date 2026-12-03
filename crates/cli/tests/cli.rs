@@ -6014,3 +6014,37 @@ fn postgres_a_generated_columns_new_values_are_not_overwritten_data() {
     assert!(out.contains("MG208"), "{out}{err}");
     assert_ne!(code, 3, "{out}{err}");
 }
+
+#[test]
+fn a_sandbox_database_outside_the_run_folder_is_refused_and_left_alone() {
+    // A developer's own database, named as the sandbox's: migate empties the database it checks, so it must refuse.
+    for named in ["local-dev.db", "{dir}/../../local-dev.db"] {
+        let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+        let canary = r.dir.join("local-dev.db");
+        let c = Command::new("sqlite3")
+            .arg(&canary)
+            .arg("CREATE TABLE precious (id INTEGER); INSERT INTO precious VALUES (1);")
+            .status()
+            .unwrap();
+        assert!(c.success());
+        r.write(".gitignore", "local-dev.db\n");
+        r.write(
+            "migate.toml",
+            &SANDBOX_TOML.replace("test = ", &format!("database = \"{named}\"\ntest = ")),
+        );
+        r.commit("a database setting");
+        let (code, out, err) = sandbox_check(&r, &[]);
+        assert_eq!(code, 3, "{named}: {out}{err}");
+        assert!(err.contains("inside the run's folder"), "{named}: {err}");
+        let left = Command::new("sqlite3")
+            .arg(&canary)
+            .arg("SELECT count(*) FROM precious;")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&left.stdout).trim(),
+            "1",
+            "{named}: the canary was touched"
+        );
+    }
+}

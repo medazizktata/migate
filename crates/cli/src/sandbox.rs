@@ -83,22 +83,33 @@ pub fn run(
         .as_deref()
         .filter(|_| cfg.migrate.is_none());
     let in_dir = |s: &str| s.replace("{dir}", &dir.to_string_lossy());
+    // The database migate checks is one it may empty (the emptied-database step): it must be this run's, so a path
+    // outside the run's folder, or one that climbs out of it, is refused before anything runs.
+    let database = cfg.database.as_deref().or(tool_location).map(in_dir);
+    if let Some(path) = &database {
+        let path = Path::new(path);
+        let climbs = path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+        if climbs || !path.starts_with(&dir) {
+            return Err(format!(
+                "[sandbox] database must name a file inside the run's folder ({{dir}}/...), since migate empties the \
+                 database it checks; `{}` is outside it, and could be a real database",
+                path.display()
+            ));
+        }
+    }
     // A server is started and recorded under the lock, as `sh` does: an interrupt either stops it or comes first.
     // One started again (its port was taken) replaces the one that exited, whose pid may be reused.
     let mut started = None;
-    let sandbox = engines::start(
-        cfg,
-        &dir,
-        cfg.database.as_deref().or(tool_location).map(in_dir),
-        &mut |command| {
-            let mut l = live();
-            let child = command.spawn()?;
-            l.servers.retain(|s| Some(*s) != started);
-            started = Some(child.id());
-            l.servers.push(child.id());
-            Ok(child)
-        },
-    )?;
+    let sandbox = engines::start(cfg, &dir, database, &mut |command| {
+        let mut l = live();
+        let child = command.spawn()?;
+        l.servers.retain(|s| Some(*s) != started);
+        started = Some(child.id());
+        l.servers.push(child.id());
+        Ok(child)
+    })?;
     let mut placeholders = sandbox.placeholders();
     if let Some(bundle) = migrator.migrate.files.as_deref() {
         let folder = tmp.0.join("files");
