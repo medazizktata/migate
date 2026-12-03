@@ -52,7 +52,7 @@ enum Command {
     Check(check::CheckArgs),
     /// At release: compare production's migration history with the repository and the ledger (MG010-MG012)
     History(check::HistoryArgs),
-    /// At release: run the pending migrations on a copy of production ([rehearsal]), timed, and judge what they do
+    /// At release: run the pending migrations on a copy of production (`[rehearsal]`), timed, and judge what they do
     /// to its rows and schema
     Rehearse(check::RehearseArgs),
     /// The ledger of migrations production has run

@@ -37,7 +37,7 @@ pub struct CheckArgs {
     /// The branch the pull request merges into; its ledger is the append-only reference [default: origin/main]
     #[arg(long)]
     pub base: Option<String>,
-    /// Fail (exit 2) on anything not checked: no [sandbox], no ledger, tests not run, no rows, another engine version
+    /// Fail (exit 2) on anything not checked: no `[sandbox]`, no ledger, tests not run, no rows, another engine version
     /// than production's (or `strict = true` in migate.toml)
     #[arg(long)]
     pub strict: bool,
