@@ -47,6 +47,9 @@
 - **Fixes:** dbmate files without an underscore after the version (`20260101000000-init.sql`) are read; MG012 no
   longer fires for a migration whose file was deleted; an applied Drizzle migration whose journal time moved later is
   caught with a ledger; MG206's note names indexes the migration rebuilt instead of saying they kept their storage.
+- **Clean-up:** a command that exits while a process it started keeps its output open no longer holds the run until
+  its time limit (that process is stopped after five seconds); a container a cancelled run left is removed by the
+  next container run.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
 - **Docs:** unbuilt features marked planned, the Rails pre-boot limit stated, the sandbox's cleared environment and
   `pass_env` documented, and out-of-order migrations described as a warning for five tools.
