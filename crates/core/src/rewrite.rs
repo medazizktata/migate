@@ -43,6 +43,20 @@ pub fn judge(
         })
         .map(|(table, _)| table)
         .collect();
+    // Per table, the indexes the migrations dropped by name and built again: excused from a rewrite, not storage kept.
+    let rebuilt = |table: &str| -> Vec<&str> {
+        let (Some(was), Some(now)) = (storage_before.get(table), storage_after.get(table)) else {
+            return Vec::new();
+        };
+        let now = files(now);
+        files(was)
+            .into_iter()
+            .filter(|(rel, file)| {
+                now.get(rel).is_some_and(|f| f != file) && rebuilt_by_name(table, rel)
+            })
+            .map(|(rel, _)| rel)
+            .collect()
+    };
     let column = |snap: &Snapshot, label: &str| {
         snap.objects()
             .iter()
@@ -77,9 +91,19 @@ pub fn judge(
             && !rewritten.iter().any(|t| *t == table)
         {
             f.severity = Severity::Note;
-            f.message.push_str(
-                "; the table and its indexes kept their storage in the sandbox: changed in place, no rewrite",
-            );
+            let again = rebuilt(table);
+            if again.is_empty() {
+                f.message.push_str(
+                    "; the table and its indexes kept their storage in the sandbox: changed in place, no rewrite",
+                );
+            } else {
+                f.message.push_str(&format!(
+                    "; the table kept its storage in the sandbox (changed in place, no rewrite); {}, dropped and \
+                     built again by the migrations, is a new index, whose build locks the table and takes time on \
+                     production's rows",
+                    again.join(", ")
+                ));
+            }
         }
     }
     for table in rewritten {
@@ -187,6 +211,36 @@ mod tests {
             &[],
         );
         findings.into_iter().map(|f| (f.rule, f.severity)).collect()
+    }
+
+    #[test]
+    fn an_index_rebuilt_by_name_is_not_said_to_have_kept_its_storage() {
+        // The migration dropped t_i and built it again: the note must not claim the indexes kept their storage.
+        let (b, a) = (
+            snap(&[("c", "character varying(20)")]),
+            snap(&[("c", "text")]),
+        );
+        let mut findings = vec![warn("MG206", "public.t.c", "type changed")];
+        judge(
+            &mut findings,
+            &storage("t=1,t_i=2"),
+            &storage("t=1,t_i=3"),
+            &b,
+            &a,
+            false,
+            &["t_i".to_string()],
+        );
+        assert_eq!(findings[0].severity, Severity::Note);
+        assert!(
+            !findings[0].message.contains("its indexes kept"),
+            "{}",
+            findings[0].message
+        );
+        assert!(
+            findings[0].message.contains("t_i, dropped and built again"),
+            "{}",
+            findings[0].message
+        );
     }
 
     #[test]
