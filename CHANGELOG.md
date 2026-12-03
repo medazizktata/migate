@@ -39,6 +39,14 @@
   a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
+- **Severity changes:** a dropped primary or unique key (MG304) is a warning, as a dropped foreign key is; a column
+  type changed to another kind of value (a number to text, MG206) is an error, while widening within a kind stays a
+  warning; an index lost with a dropped column is a warning when no index left starts with its kept columns (MG402).
+- **Values overwritten in place are caught (MG106):** a column that kept its type, rows and non-NULL count but not its
+  values, as after `UPDATE users SET name = 'x'`, is an error.
+- **Fixes:** dbmate files without an underscore after the version (`20260101000000-init.sql`) are read; MG012 no
+  longer fires for a migration whose file was deleted; an applied Drizzle migration whose journal time moved later is
+  caught with a ledger; MG206's note names indexes the migration rebuilt instead of saying they kept their storage.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
 - **Docs:** unbuilt features marked planned, the Rails pre-boot limit stated, the sandbox's cleared environment and
   `pass_env` documented, and out-of-order migrations described as a warning for five tools.
