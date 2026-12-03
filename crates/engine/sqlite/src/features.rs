@@ -66,6 +66,12 @@ const FEATURES: &[(&str, u32, Uses)] = &[
     ("json_pretty()", 3_046_000, |s| {
         s.calls(|f| f == "json_pretty")
     }),
+    // A word that starts with a digit is a number; an underscore inside it separates digits.
+    ("digit separator in a number (1_000)", 3_046_000, |s| {
+        s.flat.iter().any(|t| {
+            matches!(t, Tok::Word(w) if w.starts_with(|c: char| c.is_ascii_digit()) && w.contains('_'))
+        })
+    }),
     (
         "ALTER TABLE ... ALTER COLUMN, ADD CHECK or DROP CONSTRAINT",
         3_053_000,
@@ -280,6 +286,21 @@ mod tests {
             .into_iter()
             .map(|(l, f, _)| (l, f))
             .collect()
+    }
+
+    #[test]
+    fn a_digit_separator_is_found_and_a_name_with_an_underscore_is_not() {
+        let sql = "INSERT INTO prices (cents) VALUES (1_000);\nALTER TABLE t ADD COLUMN n INTEGER DEFAULT 2_500;\nSELECT a_1 FROM t WHERE x > 10_000.5;";
+        assert_eq!(
+            found(sql, "3.45.0"),
+            vec![
+                (1, "digit separator in a number (1_000)"),
+                (2, "digit separator in a number (1_000)"),
+                (3, "digit separator in a number (1_000)"),
+            ]
+        );
+        assert_eq!(found("SELECT a_1, _2 FROM t_3;", "3.45.0"), vec![]);
+        assert_eq!(found(sql, "3.46.0"), vec![]);
     }
 
     #[test]
