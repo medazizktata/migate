@@ -5874,3 +5874,54 @@ fn postgres_values_overwritten_in_place_are_mg106() {
         "{out}"
     );
 }
+
+/// Applies a Rails project's migrations without Rails: each `execute "..."` line of `db/migrate/*.rb`, recorded in
+/// schema_migrations by version, as Rails records it.
+const RAILS_APPLY: &str = r#"import glob, os, re, sqlite3
+c = sqlite3.connect(os.environ["D1_PATH"])
+c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY)")
+for f in sorted(glob.glob("db/migrate/*.rb")):
+    v = os.path.basename(f)[:14]
+    if c.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (v,)).fetchone():
+        continue
+    for sql in re.findall(r'execute "([^"]+)"', open(f).read()):
+        c.execute(sql)
+    c.execute("INSERT INTO schema_migrations VALUES (?)", (v,))
+c.commit()
+"#;
+
+#[test]
+fn rails_a_dropped_column_the_old_models_load_is_mg212_unless_ignored() {
+    // Rails loads every column a model's table has, unless the model lists it in ignored_columns.
+    let run = |model: &str| {
+        let r = Repo::new();
+        r.write(
+            "migate.toml",
+            "migrator = \"rails\"\nbase = \"main\"\n[sandbox]\nmigrate = \"python3 apply.py\"\nenv = { D1_PATH = \"{db}\" }\n",
+        );
+        r.write("apply.py", RAILS_APPLY);
+        r.write(
+            "db/migrate/20260101000000_create_users.rb",
+            "class CreateUsers < ActiveRecord::Migration[8.1]\n  def up\n    execute \"CREATE TABLE users (id INTEGER PRIMARY KEY, legacy TEXT)\"\n  end\nend\n",
+        );
+        r.write("app/models/user.rb", model);
+        r.commit("init");
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        r.write(
+            "db/migrate/20260102000000_drop_legacy.rb",
+            "class DropLegacy < ActiveRecord::Migration[8.1]\n  # migate: contract drop-column users.legacy -- the app stopped writing it\n  def up\n    execute \"ALTER TABLE users DROP COLUMN legacy\"\n  end\nend\n",
+        );
+        r.commit("drop");
+        sandbox_check(&r, &[])
+    };
+    let (code, out, err) = run("class User < ApplicationRecord\nend\n");
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("error   MG212") && out.contains("loads every column of users"),
+        "{out}"
+    );
+    let (code, out, err) =
+        run("class User < ApplicationRecord\n  self.ignored_columns = [\"legacy\"]\nend\n");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG212"), "{out}");
+}
