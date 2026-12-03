@@ -5925,3 +5925,23 @@ fn rails_a_dropped_column_the_old_models_load_is_mg212_unless_ignored() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(!out.contains("MG212"), "{out}");
 }
+
+#[test]
+fn a_command_whose_child_keeps_its_output_open_does_not_hang_the_run() {
+    // The setup exits at once, but a process it started keeps the output pipe: the run used to wait for the time
+    // limit (an hour by default).
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    r.write(
+        "migate.toml",
+        &SANDBOX_TOML.replace("test = ", "setup = \"sleep 120 & echo started\"\ntest = "),
+    );
+    r.commit("setup with a lingering child");
+    let started = std::time::Instant::now();
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "{err}"
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(err.contains("kept its output open"), "{err}");
+}

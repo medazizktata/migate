@@ -1320,11 +1320,55 @@ fn sh(command: &str, dir: &Path, env: &BTreeMap<String, String>) -> Result<Outpu
         child
     };
     let id = child.id();
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("cannot run `{command}`: {e}"));
+    let out = finish_command(child, command);
     live().groups.retain(|g| *g != id);
     out
+}
+
+/// Wait for a command and collect its output. When it has exited but a process it started still holds its output
+/// open, the output is collected for a few seconds more, then its process group is stopped: waiting on the pipe would
+/// otherwise hold the run until its time limit.
+fn finish_command(mut child: std::process::Child, command: &str) -> Result<Output, String> {
+    use std::io::Read;
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot run `{command}`: {e}"))?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !(stdout.is_finished() && stderr.is_finished()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !(stdout.is_finished() && stderr.is_finished()) {
+        eprintln!(
+            "migate: `{command}` exited, but a process it started kept its output open; that process was stopped"
+        );
+        stop_group(child.id());
+    }
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 /// Evidence for a new or changed trigger's rule, never a reason to soften it: when rows the database already holds would
