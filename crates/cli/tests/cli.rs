@@ -5803,3 +5803,35 @@ FIELDS = ("legacy",)
         "{out}"
     );
 }
+
+#[test]
+fn sandbox_catches_values_overwritten_in_place() {
+    // Rows and non-NULL counts stay the same; the values do not.
+    let seeded = SANDBOX_TOML.replace("test = ", "seed = \"python3 seed.py\"\ntest = ");
+    let r = sandbox_repo(&seeded, "UPDATE users SET email = 'x';");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("MG106")
+            && out.contains("main.users.email")
+            && out.contains("values overwritten"),
+        "{out}"
+    );
+    // A migration that leaves the values alone.
+    let r = sandbox_repo(&seeded, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG106"), "{out}");
+}
+
+#[test]
+fn postgres_values_overwritten_in_place_are_mg106() {
+    // The base tests' own rows hold the values; the migration rewrites them.
+    let r = pg_repo("update users set legacy = 'y';");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("MG106") && out.contains("public.users.legacy"),
+        "{out}"
+    );
+}

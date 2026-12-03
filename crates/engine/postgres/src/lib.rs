@@ -692,6 +692,37 @@ impl engine::Database for Db<'_> {
         Ok(counts)
     }
 
+    fn value_digests(&self) -> Result<BTreeMap<String, String>, String> {
+        let columns = rows(
+            &self.0.bin,
+            &self.0.url,
+            &format!(
+                "select n.nspname as ns, c.relname as tbl, a.attname as col \
+             from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace \
+             where {TABLE} and a.attnum > 0 and not a.attisdropped and {USER_SCHEMA} order by 1, 2, a.attnum"
+            ),
+        )?;
+        let mut digests = BTreeMap::new();
+        // One query per column: its values as text, sorted, hashed by the server.
+        for c in &columns {
+            let (ns, tbl, col) = (s(c, "ns"), s(c, "tbl"), s(c, "col"));
+            let digest = psql(
+                &self.0.bin,
+                &self.0.url,
+                &format!(
+                    "select md5(coalesce(string_agg(v, chr(31) order by v), '')) from (select {}::text as v from {}.{} \
+                     where {} is not null) x",
+                    quoted(col),
+                    quoted(ns),
+                    quoted(tbl),
+                    quoted(col)
+                ),
+            )?;
+            digests.insert(format!("{ns}.{tbl}.{col}"), digest.trim().to_string());
+        }
+        Ok(digests)
+    }
+
     /// The server reads its own files: there is no separate reader to be older.
     fn newer_writer(&self) -> Option<String> {
         None

@@ -215,6 +215,40 @@ pub fn value_counts(path: &Path) -> Result<BTreeMap<String, u64>, Error> {
     Ok(counts)
 }
 
+/// A fingerprint of every column's values (`main.table.column`): the non-NULL values as text, sorted, hashed. Within
+/// one run only: the hash is not stable across builds.
+pub fn value_digests(path: &Path) -> Result<BTreeMap<String, String>, Error> {
+    use std::hash::{Hash, Hasher};
+    check_file(path)?;
+    let copy = copy_of(&[("main", path)])?;
+    let tables: Vec<String> = copy
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut digests = BTreeMap::new();
+    for t in tables {
+        let columns: Vec<String> = copy
+            .prepare("SELECT name FROM pragma_table_info(?1)")?
+            .query_map([&t], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for c in columns {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            let sql = format!(
+                "SELECT CAST({0} AS TEXT) FROM {1} WHERE {0} IS NOT NULL ORDER BY 1",
+                quoted(&c),
+                quoted(&t)
+            );
+            let mut stmt = copy.prepare(&sql)?;
+            let mut values = stmt.query([])?;
+            while let Some(row) = values.next()? {
+                row.get::<_, Option<String>>(0)?.hash(&mut hasher);
+            }
+            digests.insert(format!("main.{t}.{c}"), format!("{:016x}", hasher.finish()));
+        }
+    }
+    Ok(digests)
+}
+
 /// Drop every table and view in the database at `path` except those named in `keep` (a query, such as the migrator's
 /// history query). Writes to `path`: only for a throwaway database.
 pub fn drop_all_but(path: &Path, keep: &str) -> Result<(), Error> {
@@ -950,6 +984,9 @@ impl engine::Database for File {
     }
     fn value_counts(&self) -> Result<BTreeMap<String, u64>, String> {
         value_counts(&self.0).map_err(|e| e.0)
+    }
+    fn value_digests(&self) -> Result<BTreeMap<String, String>, String> {
+        value_digests(&self.0).map_err(|e| e.0)
     }
     fn drop_all_but(&self, keep: &str) -> Result<(), String> {
         drop_all_but(&self.0, keep).map_err(|e| e.0)

@@ -46,9 +46,99 @@ pub fn lost(
     findings
 }
 
+/// An error per column (`namespace.table.column`) whose values changed while its table kept its rows and the column
+/// kept its non-NULL count and its type (`retyped` lists those whose type changed, reported by their own rules): an
+/// UPDATE overwrote what the running app wrote. `digests_*` fingerprint each column's values; a column with no
+/// fingerprint before or after (added, dropped, an engine that does not tell) is not judged.
+pub fn overwritten(
+    rows_before: &BTreeMap<String, u64>,
+    rows_after: &BTreeMap<String, u64>,
+    values_before: &BTreeMap<String, u64>,
+    values_after: &BTreeMap<String, u64>,
+    digests_before: &BTreeMap<String, String>,
+    digests_after: &BTreeMap<String, String>,
+    retyped: &BTreeSet<String>,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for (column, now) in digests_after {
+        let table = column.rsplit_once('.').map_or(column.as_str(), |(t, _)| t);
+        let same = |a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>, k: &str| {
+            a.get(k).is_some_and(|x| b.get(k) == Some(x))
+        };
+        if digests_before.get(column).is_some_and(|was| was != now)
+            && same(rows_before, rows_after, table)
+            && same(values_before, values_after, column)
+            && !retyped.contains(column)
+        {
+            findings.push(Finding::new(
+                "MG106",
+                Severity::Error,
+                column.clone(),
+                format!(
+                    "values overwritten: the table kept its {} rows and the column its non-NULL count, but they hold \
+                     other values after the migrations (an UPDATE replaced what the running app wrote)",
+                    rows_after.get(table).copied().unwrap_or(0)
+                ),
+            ));
+        }
+    }
+    findings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_replaced_in_place_are_overwritten_and_nothing_else_is() {
+        let n = |pairs: &[(&str, u64)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), *v))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let d = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let rows = n(&[("public.t", 3)]);
+        let values = n(&[("public.t.a", 3), ("public.t.b", 3)]);
+        let before = d(&[("public.t.a", "x1"), ("public.t.b", "y1")]);
+        let found = |after: BTreeMap<String, String>, retyped: &[&str]| {
+            let retyped = retyped.iter().map(|s| (*s).to_string()).collect();
+            overwritten(&rows, &rows, &values, &values, &before, &after, &retyped)
+                .into_iter()
+                .map(|f| f.object)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found(d(&[("public.t.a", "x2"), ("public.t.b", "y1")]), &[]),
+            ["public.t.a"]
+        );
+        assert!(found(before.clone(), &[]).is_empty(), "unchanged");
+        assert!(
+            found(
+                d(&[("public.t.a", "x2"), ("public.t.b", "y1")]),
+                &["public.t.a"]
+            )
+            .is_empty(),
+            "retyped"
+        );
+        assert!(
+            found(
+                d(&[
+                    ("public.t.a", "x1"),
+                    ("public.t.b", "y1"),
+                    ("public.t.c", "z")
+                ]),
+                &[]
+            )
+            .is_empty(),
+            "added"
+        );
+    }
 
     fn counts(pairs: &[(&str, u64)]) -> BTreeMap<String, u64> {
         pairs.iter().map(|(k, v)| ((*k).to_string(), *v)).collect()

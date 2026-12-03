@@ -98,6 +98,11 @@ pub trait Database {
     /// Every column's count of non-NULL values, by `namespace.table.column`: what a migration can blank without losing
     /// a row.
     fn value_counts(&self) -> Result<BTreeMap<String, u64>, String>;
+    /// A fingerprint of every column's values, by `namespace.table.column`, that changes when any value does: what a
+    /// migration overwrites in place without losing a row or a value (MG106). Empty for an engine that does not tell.
+    fn value_digests(&self) -> Result<BTreeMap<String, String>, String> {
+        Ok(BTreeMap::new())
+    }
     /// Why this reader may misread the database, if it might: the database was last written by a newer engine
     /// version than the one reading it.
     fn newer_writer(&self) -> Option<String>;

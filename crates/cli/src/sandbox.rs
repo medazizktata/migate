@@ -418,6 +418,7 @@ pub fn run(
     let replication_before = db.replication()?;
     let storage_before = db.table_storage()?;
     let values_before = project_keys(db.value_counts()?);
+    let digests_before = db.value_digests()?;
     let schema_before = if unread {
         db.schema_sql()?
     } else {
@@ -691,6 +692,38 @@ pub fn run(
         &rows_after,
         &values_before,
         &values_after,
+    ));
+    // Values overwritten in place, in the columns that kept their type (a new type's text differs by itself).
+    let retyped: BTreeSet<String> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Changed { base, head } => match (&base.detail, &head.detail) {
+                (Detail::Column(a), Detail::Column(b)) if a.data_type != b.data_type => {
+                    Some(format!(
+                        "{}.{}.{}",
+                        head.namespace,
+                        head.parent.as_deref().unwrap_or_default(),
+                        head.name
+                    ))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let digests_after: BTreeMap<String, String> = db
+        .value_digests()?
+        .into_iter()
+        .filter(|(k, _)| values_after.contains_key(k))
+        .collect();
+    findings.extend(migate_core::rows::overwritten(
+        &rows_before,
+        &rows_after,
+        &values_before,
+        &values_after,
+        &digests_before,
+        &digests_after,
+        &retyped,
     ));
 
     let zone_given = cfg
