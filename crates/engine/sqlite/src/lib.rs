@@ -931,8 +931,9 @@ impl engine::Database for File {
                 migate_core::Severity::Note,
                 "sandbox",
                 format!(
-                    "the migrations ran on SQLite {}, production runs {target}: syntax newer than production's is \
-                     checked (MG701: SQL migration files, and the schema other migrations leave), but behaviour that differs between the two versions was not run",
+                    "the migrations ran on SQLite {}, production runs {target}: a fixed list of constructs \
+                     newer than production's is checked (MG701: SQL migration files, and the schema other migrations \
+                     leave), not every one, and behaviour that differs between the two versions was not run",
                     features::dotted(w)
                 ),
             )
