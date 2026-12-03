@@ -1,10 +1,14 @@
 id = "prisma"
 name = "Prisma Migrate"
-# Folders: prisma/migrations/YYYYMMDDHHMMSS_<name>/migration.sql; the history table stores the folder name.
-path_pattern = '(?:^|/)migrations/(?P<id>(?P<version>\d{14})_[^/]+)/migration\.sql$'
+# Folders: prisma/migrations/<name>/migration.sql, any name: `migrate dev` writes YYYYMMDDHHMMSS_<name>, and projects
+# rename them (`01_init`). Prisma runs every folder sorted by name (listMigrations.ts, Prisma 6.19), and the history
+# table stores the folder name.
+# The version is the name up to its first `_` (the timestamp, or `01`), so two folders sharing one still warn (MG006).
+path_pattern = '(?:^|/)migrations/(?P<id>(?P<version>[^/_]+)[^/]*)/migration\.sql$'
 # Files that show a project uses this tool (`migate init`).
 markers = ["schema.prisma"]
-order = "timestamp-prefix"
+# By name, as Prisma sorts them: for timestamp names that is the timestamps' order.
+order = "lexical"
 # `migrate deploy` applies unapplied migrations; whether it refuses an older one is unverified, so warn.
 out_of_order = "warn"
 # _prisma_migrations stores the folder name, so two folders with one timestamp both apply.

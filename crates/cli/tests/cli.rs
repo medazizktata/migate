@@ -6687,16 +6687,14 @@ fn init_for_an_agent_asks_nothing_and_answers_in_json() {
 
 #[test]
 fn init_names_a_tool_it_sees_but_cannot_read_and_never_chooses_it() {
-    // As in a real Prisma app with renamed migration folders and ClickHouse files that fit other tools' patterns.
+    // A Prisma schema whose migration folder holds no migration.sql (so Prisma has nothing to run), and ClickHouse
+    // files that fit other tools' patterns.
     let r = Repo::new();
     r.write(
         "prisma/schema.prisma",
         "datasource db {\n  provider = \"postgresql\"\n}\n",
     );
-    r.write(
-        "prisma/migrations/01_init/migration.sql",
-        "create table t (id int);\n",
-    );
+    r.write("prisma/migrations/01_init/README.md", "notes\n");
     r.write("db/clickhouse/migrations/01_edit_keys.sql", "select 1;\n");
     r.commit("base");
     let (code, _, err) = init(&r, &["--yes"], &[], "");
@@ -6708,6 +6706,19 @@ fn init_names_a_tool_it_sees_but_cannot_read_and_never_chooses_it() {
         "{err}"
     );
     assert!(!r.dir.join("migate.toml").exists());
+    // With the migration in place (renamed folders, as in a real Prisma app), Prisma is read, and its marker decides.
+    r.write(
+        "prisma/migrations/01_init/migration.sql",
+        "create table t (id int);\n",
+    );
+    r.commit("migration");
+    let (code, _, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        r.read("migate.toml").contains("migrator = \"prisma\""),
+        "{}",
+        r.read("migate.toml")
+    );
 }
 
 #[test]
@@ -6754,4 +6765,55 @@ fn init_runs_the_package_manager_the_project_pins_or_its_lockfile_needs() {
         "{}",
         r.read("migate.toml")
     );
+}
+
+#[test]
+fn prisma_migration_folders_with_any_name_are_read_in_prismas_order() {
+    // Prisma runs every folder under prisma/migrations, sorted by name (listMigrations.ts, Prisma 6.19), so renamed
+    // folders (`01_init`) are migrations too, as in a real Prisma app.
+    let r = Repo::new();
+    r.write(
+        "prisma/schema.prisma",
+        "datasource db {\n  provider = \"postgresql\"\n}\n",
+    );
+    r.write(
+        "prisma/migrations/01_init/migration.sql",
+        "CREATE TABLE a (id int);\n",
+    );
+    r.write(
+        "prisma/migrations/9_add/migration.sql",
+        "ALTER TABLE a ADD COLUMN b int;\n",
+    );
+    let out = r.migate(&["ledger", "record", "--all", "--migrator", "prisma"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ledger = r.read("migate-ledger.json");
+    assert!(
+        ledger.contains("\"01_init\"") && ledger.contains("\"9_add\""),
+        "{ledger}"
+    );
+    r.commit("base");
+    // An edit to an applied one is caught.
+    r.write(
+        "prisma/migrations/01_init/migration.sql",
+        "CREATE TABLE a (id bigint);\n",
+    );
+    let (code, out, _) = r.check("prisma");
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("MG001") && out.contains("01_init"), "{out}");
+    r.write(
+        "prisma/migrations/01_init/migration.sql",
+        "CREATE TABLE a (id int);\n",
+    );
+    // `10_more` sorts before `9_add` by name, so a fresh database runs it first, unlike production.
+    r.write(
+        "prisma/migrations/10_more/migration.sql",
+        "ALTER TABLE a ADD COLUMN c int;\n",
+    );
+    let (code, out, _) = r.check("prisma");
+    assert_ne!(code, 3, "{out}");
+    assert!(out.contains("MG004") && out.contains("10_more"), "{out}");
 }

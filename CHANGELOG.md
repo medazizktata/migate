@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Prisma migrations in renamed folders are read** (`prisma/migrations/01_init/`, not only the timestamped names
+  `migrate dev` writes), in Prisma's own order, by name: a project that renamed them was not checkable (exit 3).
+  A migration whose name sorts before one production ran is now MG004 even when its number is higher (`10_b` runs
+  before `9_a` on a fresh database).
 - **`migate init`** writes a first `migate.toml`: the migration tool, the base branch, and a `[sandbox]` with the
   engine, install and test commands it can find. It asks at a terminal and asks nothing in CI, for a coding agent
   (JSON output) or with `--yes`; every question has a flag. Exit 3 when it cannot tell the tool, or a `migate.toml`
