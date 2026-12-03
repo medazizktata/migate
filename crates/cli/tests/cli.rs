@@ -148,6 +148,11 @@ fn a_project_without_a_ledger_yet_passes() {
     r.commit("adopting migate");
     let (code, out, err) = r.check("rails");
     assert_eq!(code, 0, "{out}{err}");
+    // Passing is not the same as checked: it says nothing is frozen yet.
+    assert!(
+        out.contains("note    MG801") && out.contains("no ledger at migate-ledger.json"),
+        "{out}"
+    );
 }
 
 #[test]

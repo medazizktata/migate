@@ -236,6 +236,19 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
         None => base.clone(),
     };
     let mut findings = ledger::check(&at_fork, &head, &project.files, s.migrator.checksum());
+    // No ledger here or on the base: nothing is frozen, which is a fact to state, not a pass.
+    if base.is_empty() && !s.root.join(&s.ledger).exists() && !project.migrations.is_empty() {
+        findings.push(Finding::new(
+            "MG801",
+            Severity::Note,
+            s.ledger.clone(),
+            format!(
+                "not checked: no ledger at {}, so no migration is frozen yet (MG001-MG003); after a deploy, `migate \
+                 ledger record` writes it",
+                s.ledger
+            ),
+        ));
+    }
     // Those later entries still say what production runs: this change's copy of such a migration must match them.
     let since: Ledger = base
         .iter()
