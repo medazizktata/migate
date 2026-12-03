@@ -5646,3 +5646,52 @@ fn check_warns_when_the_base_holds_migrations_production_has_not_run() {
         "{out}"
     );
 }
+
+/// A PostgreSQL project whose base version's tests are `app`, and whose `pr` branch adds `second`.
+fn pg_repo_app(app: &str, second: &str) -> Repo {
+    let r = Repo::new();
+    r.write("migate.toml", PG_TOML);
+    r.write("apply.sh", PG_APPLY);
+    r.write("old_app.sh", app);
+    r.write(
+        "migrations/0001_init.sql",
+        "create table users (id serial primary key, email text not null, legacy text);",
+    );
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write("migrations/0002_change.sql", second);
+    r.commit("change");
+    r
+}
+
+const PG_STAR_APP: &str = r#"psql -X -q -v ON_ERROR_STOP=1 -d "$DATABASE_URL" -c "insert into users (email) values ('a@b.c')" -c "select * from users where id = 1"
+"#;
+
+#[test]
+fn postgres_a_prepared_select_star_meets_a_new_column_as_mg814_warning() {
+    // GitLab #5171: a running app's prepared SELECT * fails once the table gains a column; a fresh process does not.
+    let r = pg_repo_app(PG_STAR_APP, "alter table users add column nick text;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("warning MG814") && out.contains("cached plan must not change result type"),
+        "{out}"
+    );
+    assert!(!out.contains("MG810"), "the fresh tests pass: {out}");
+}
+
+#[test]
+fn postgres_a_prepared_statement_naming_a_dropped_column_is_mg814_error() {
+    let r = pg_repo_app(PG_OLD_APP, "alter table users drop column legacy;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("error   MG814") && out.contains("column \"legacy\""),
+        "{out}"
+    );
+    // A change the old statements do not touch leaves them all planning.
+    let r = pg_repo_app(PG_STAR_APP, "create table audit (id serial primary key);");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG814"), "{out}");
+}

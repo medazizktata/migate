@@ -138,7 +138,9 @@ run:
   `config.active_record.maintain_test_schema = false` in the test environment (otherwise Rails reloads the old
   `schema.rb` over the migrated database).
   Limit: the old app boots after the migration, so what a running Rails process holds (its loaded column list) is
-  never exercised. A dropped or added column that breaks processes already running (GitLab #5171) passes; the
-  pre-boot mode that catches it is not built, and MG212 is then the main check on a dropped column.
+  never exercised. On PostgreSQL, MG814 re-plans the statements the old tests ran, prepared before the migration, which
+  shows GitLab #5171's error ("cached plan must not change result type") and a dropped column a prepared statement
+  names; Rails' in-memory column list itself still needs the pre-boot mode, not built, and MG212 stays the main check
+  on a dropped column.
 
 Migrate commands that use `npx` never download a package the project does not have.

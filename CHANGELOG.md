@@ -15,6 +15,10 @@
   branch holding migrations production has not run is a warning (MG801).
 - **No false MG002 or MG003 on a branch opened before a release:** the ledger is compared where the branch started,
   and entries recorded on the base branch since still freeze their files.
+- **New rule MG814 (PostgreSQL): statements a running app keeps prepared.** The statements the base version's tests
+  run are prepared before the migrations and planned again after them: one that names something removed is an
+  error, one whose result changed shape (`SELECT *` after an added column, GitLab #5171) a warning. Needs
+  `pg_stat_statements`; without it an MG801 note says so.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
 - **Docs:** unbuilt features marked planned, the Rails pre-boot limit stated, the sandbox's cleared environment and
   `pass_env` documented, and out-of-order migrations described as a warning for five tools.

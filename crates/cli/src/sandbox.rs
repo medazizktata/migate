@@ -375,6 +375,8 @@ pub fn run(
     // for the migrations, which the lost-data checks then count; the seeded copy set aside here is put back and
     // migrated again before the head tests, so a test inserting a fixed id meets no row of its own earlier run.
     let mut seeded_aside = false;
+    // The statements the base tests run, prepared before the migrations as a running app keeps them (MG814).
+    let recording = cfg.test.is_some() && db.record_statements()?;
     if let Some(test) = &cfg.test {
         let aside = set_aside(&*db);
         eprintln!("migate: running the base version's tests on its own database first");
@@ -400,6 +402,11 @@ pub fn run(
         }
         seeded_aside = aside;
     }
+    let held = if recording {
+        db.hold_statements()?
+    } else {
+        None
+    };
     let rows_before = project_keys(db.row_counts()?);
     let history_table = history_table(history);
     let no_rows = rows_before
@@ -434,6 +441,40 @@ pub fn run(
         None => None,
     };
     let mut findings = too_new;
+    match held {
+        Some(held) => {
+            for (statement, error) in held.replan()? {
+                let shape = error.contains("cached plan must not change result type");
+                findings.push(Finding::new(
+                    "MG814",
+                    if shape { Severity::Warning } else { Severity::Error },
+                    "prepared statement",
+                    format!(
+                        "the version at {base} ran it, and an app that keeps it prepared across the deploy fails it \
+                         after the migrations: {error}{}\n  {}",
+                        if shape {
+                            " (a driver that prepares again recovers; one that does not, as in GitLab #5171, fails \
+                             every such query until it restarts)"
+                        } else {
+                            ""
+                        },
+                        statement.chars().take(300).collect::<String>()
+                    ),
+                ));
+            }
+        }
+        None if cfg.test.is_some() && matches!(cfg.engine, Engine::Postgres) && !recording => {
+            findings.push(Finding::new(
+                "MG801",
+                Severity::Note,
+                "prepared statements",
+                "not checked: this PostgreSQL has no pg_stat_statements (its contrib package), or the project sets \
+                 shared_preload_libraries, so the statements a running app keeps prepared were not re-planned (MG814)"
+                    .to_string(),
+            ));
+        }
+        None => {}
+    }
     if no_rows {
         findings.push(Finding::new(
             "MG801",

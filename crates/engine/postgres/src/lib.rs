@@ -71,6 +71,8 @@ pub struct Server {
     /// The project's commands' connection (`{url}`): the same, except in an image whose `postgres` is not a superuser.
     project_url: String,
     process: Process,
+    /// `pg_stat_statements` is loaded, so the statements the old version's tests run can be recorded.
+    records: bool,
 }
 
 #[derive(Debug)]
@@ -149,6 +151,19 @@ impl Server {
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
+        // The statements the old version's tests run are recorded (MG814) where the extension is installed, unless the
+        // project names its own preloaded libraries.
+        let records = !settings.contains_key("shared_preload_libraries")
+            && bin.parent().is_some_and(|prefix| {
+                ["lib/postgresql", "lib"].iter().any(|lib| {
+                    ["so", "dylib"].iter().any(|ext| {
+                        prefix
+                            .join(lib)
+                            .join(format!("pg_stat_statements.{ext}"))
+                            .is_file()
+                    })
+                })
+            });
         let log_path = dir.join("postgres.log");
         let mut tries = 0;
         let (server, admin) = loop {
@@ -174,6 +189,11 @@ impl Server {
                     "synchronous_commit=off",
                 ])
                 .args(["-c", "full_page_writes=off"])
+                .args(if records {
+                    vec!["-c", "shared_preload_libraries=pg_stat_statements"]
+                } else {
+                    vec![]
+                })
                 .args(
                     settings
                         .iter()
@@ -191,6 +211,7 @@ impl Server {
                 url,
                 bin: bin.clone(),
                 process: Process::Local(child),
+                records,
             };
             let exited = |p: &mut Process| {
                 let Process::Local(child) = p else {
@@ -273,6 +294,7 @@ impl Server {
             url: String::new(),
             project_url: String::new(),
             process: Process::Container(name.clone()),
+            records: false,
         };
         // shortcut: the ~1 s `docker run` takes to create the container is not covered by an interrupt arriving
         // through SIGTERM to migate alone (Ctrl-C reaches docker too); a label lets `docker ps -a --filter
@@ -361,6 +383,7 @@ impl Server {
             url: url.to_string(),
             project_url: url.to_string(),
             process: Process::External(hooks),
+            records: false,
         };
         psql(&server.bin, &server.url, "select 1")
             .map_err(|e| format!("the copy at its URL does not accept connections: {e}"))?;
@@ -987,6 +1010,173 @@ impl engine::Database for Db<'_> {
             ),
         )
         .map(|_| ())
+    }
+
+    fn record_statements(&self) -> Result<bool, String> {
+        if !self.0.records {
+            return Ok(false);
+        }
+        psql(
+            &self.0.bin,
+            &self.admin(),
+            "create extension if not exists pg_stat_statements; select pg_stat_statements_reset()",
+        )?;
+        Ok(true)
+    }
+
+    fn hold_statements(&self) -> Result<Option<Box<dyn engine::HeldStatements>>, String> {
+        use std::io::{BufRead, Write};
+        if !self.0.records {
+            return Ok(None);
+        }
+        let (_, name) = self.0.maintenance();
+        let out = Command::new(self.0.bin.join("psql"))
+            .args(["-X", "-A", "-t", "-q", "-0", "-v", "ON_ERROR_STOP=1", "-d", &self.admin(), "-c"])
+            .arg(format!(
+                "select query from pg_stat_statements where toplevel and dbid = (select oid from pg_database where \
+                 datname = '{}') and query ~* '^\\s*(select|insert|update|delete|with)\\M' order by calls desc \
+                 limit 500",
+                name.replace('\'', "''")
+            ))
+            .env_clear()
+            .env("PGCONNECT_TIMEOUT", "5")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run psql: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "the recorded statements cannot be read: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let statements: Vec<(String, usize)> = String::from_utf8_lossy(&out.stdout)
+            .split('\0')
+            .map(|q| q.trim().trim_end_matches(';').to_string())
+            .filter(|q| !q.is_empty())
+            .map(|q| {
+                let params = (1..=100)
+                    .rev()
+                    .find(|n| q.contains(&format!("${n}")))
+                    .unwrap_or(0);
+                (q, params)
+            })
+            .collect();
+        if statements.is_empty() {
+            return Ok(None);
+        }
+        let mut child = Command::new(self.0.bin.join("psql"))
+            .args(["-X", "-q", "-v", "ON_ERROR_STOP=0", "-d", &self.0.url])
+            .env_clear()
+            .env("PGCONNECT_TIMEOUT", "5")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("cannot run psql: {e}"))?;
+        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err("psql started without its pipes".into());
+        };
+        let mut script = String::new();
+        for (i, (q, _)) in statements.iter().enumerate() {
+            script.push_str(&format!("PREPARE migate_s{i} AS {q};\n"));
+        }
+        script.push_str("\\echo migate_ready\n");
+        stdin
+            .write_all(script.as_bytes())
+            .and_then(|()| stdin.flush())
+            .map_err(|e| format!("the session preparing the statements: {e}"))?;
+        // Prepared (parsed against the schema as it is) before the migrations start.
+        let mut out = std::io::BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if out.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+                return Err("the session preparing the statements ended early".into());
+            }
+            if line.trim() == "migate_ready" {
+                break;
+            }
+        }
+        Ok(Some(Box::new(Held {
+            child,
+            stdin,
+            out,
+            statements,
+        })))
+    }
+}
+
+impl Db<'_> {
+    /// A superuser connection to the server's `postgres` database, where migate keeps the extension it reads.
+    fn admin(&self) -> String {
+        let (server, _) = self.0.url.rsplit_once('/').unwrap_or((&self.0.url, ""));
+        format!("{server}/postgres")
+    }
+}
+
+/// Statements a `psql` session prepared before the migrations ([`engine::Database::hold_statements`]).
+struct Held {
+    child: Child,
+    stdin: std::process::ChildStdin,
+    out: std::io::BufReader<std::process::ChildStdout>,
+    /// Each statement's text and how many parameters it takes.
+    statements: Vec<(String, usize)>,
+}
+
+impl engine::HeldStatements for Held {
+    fn len(&self) -> usize {
+        self.statements.len()
+    }
+
+    fn replan(mut self: Box<Self>) -> Result<Vec<(String, String)>, String> {
+        use std::io::{BufRead, Write};
+        // EXPLAIN plans again without running; the parameters are NULLs. psql's ERROR variables report each failure on
+        // stdout, in order, so nothing depends on how stdout and stderr interleave.
+        let mut script = String::new();
+        for (i, (_, params)) in self.statements.iter().enumerate() {
+            let args = if *params == 0 {
+                String::new()
+            } else {
+                format!("({})", vec!["NULL"; *params].join(", "))
+            };
+            script.push_str(&format!(
+                "EXPLAIN EXECUTE migate_s{i}{args} \\g /dev/null\n\\if :ERROR\n\\echo migate_err {i} :LAST_ERROR_SQLSTATE :'LAST_ERROR_MESSAGE'\n\\endif\n"
+            ));
+        }
+        script.push_str("\\q\n");
+        self.stdin
+            .write_all(script.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .map_err(|e| format!("the session holding the prepared statements: {e}"))?;
+        let mut failed = Vec::new();
+        for line in (&mut self.out).lines() {
+            let line =
+                line.map_err(|e| format!("the session holding the prepared statements: {e}"))?;
+            let Some(rest) = line.strip_prefix("migate_err ") else {
+                continue;
+            };
+            let mut parts = rest.splitn(3, ' ');
+            let (Some(i), Some(state), Some(message)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            // 26000: the statement never prepared (its parameters' types could not be told); nothing to re-plan.
+            if state == "26000" {
+                continue;
+            }
+            if let Some((query, _)) = i.parse::<usize>().ok().and_then(|i| self.statements.get(i)) {
+                failed.push((query.clone(), message.trim_matches('\'').replace("''", "'")));
+            }
+        }
+        let _ = self.child.wait();
+        Ok(failed)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

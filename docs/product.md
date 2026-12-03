@@ -185,7 +185,7 @@ planned before large-database support is claimed.
 | | Linters | Atlas | DbProof | migate |
 |---|---|---|---|---|
 | Runs the *old app* against the new schema | no | no | no | **yes** |
-| Catches an *added* column breaking the old app's queries (GitLab #5171) | no | no | no | planned: needs the pre-boot mode (a fresh run misses it) |
+| Catches an *added* column breaking the old app's queries (GitLab #5171) | no | no | no | **yes on PostgreSQL**, through prepared statements (MG814); an ORM's column cache needs the pre-boot mode |
 | Works with your existing migration tool | yes | no (replaces it) | 4 tools | **yes (data files per tool)** |
 | Databases | one each | several (most paid) | PostgreSQL | **any, by plug-in** |
 | Account or login | no | for most checks | yes | **no** |
@@ -206,7 +206,8 @@ planned before large-database support is claimed.
 
 - **It catches the real patterns:** the GitHub and CircleCI patterns are reproduced as fixtures and must fail; safe
   changes must pass. (Shown in a spike on Django, Rails and a real Payload app.) The GitLab #5171 pattern, as it hit
-  processes already running, waits for the pre-boot mode.
+  processes already running, is seen on PostgreSQL through the statements the old tests prepared (MG814); an ORM's
+  in-memory column list waits for the pre-boot mode.
 - **Few false alarms:** a safe contract step (a column the old code no longer uses) must pass; every false alarm found
   becomes a fixture.
 - **It stays fast enough:** up to three runs of the old version's tests per live version (on its own database first,

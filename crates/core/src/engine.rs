@@ -148,4 +148,29 @@ pub trait Database {
     fn set_aside(&self) -> Result<(), String>;
     /// Replace the database with the copy [`Database::set_aside`] kept, undoing whatever ran since.
     fn put_back(&self) -> Result<(), String>;
+
+    /// Start recording the statements sessions run, for [`Database::hold_statements`]. `false` when the engine cannot
+    /// (nothing to record with), so the check is said not to have run.
+    fn record_statements(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    /// Prepare every statement recorded since [`Database::record_statements`] on a session that stays open, as a
+    /// running app keeps its prepared statements across a deploy. `None` when nothing was recorded.
+    fn hold_statements(&self) -> Result<Option<Box<dyn HeldStatements>>, String> {
+        Ok(None)
+    }
+}
+
+/// Statements a session prepared before the migrations, kept for re-planning after them.
+pub trait HeldStatements {
+    /// How many statements are held.
+    fn len(&self) -> usize;
+    /// Whether none is.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Plan each held statement again without running it: (statement, the engine's error) for each that no longer
+    /// plans. Ends the session.
+    fn replan(self: Box<Self>) -> Result<Vec<(String, String)>, String>;
 }

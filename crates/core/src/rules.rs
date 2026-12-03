@@ -402,6 +402,12 @@ pub const RULES: &[Rule] = &[
         axes: "",
     },
     Rule {
+        id: "MG814",
+        name: "prepared-statement-breaks",
+        description: "A statement the base version's tests ran, prepared before the migrations on a session that stays open as a running app's does, no longer plans after them (PostgreSQL, with pg_stat_statements). A statement that names what the migrations removed is an error. One whose result changed shape (SELECT * on a table that gained a column: \"cached plan must not change result type\", GitLab #5171) is a warning: it fails only an app that keeps server-side prepared statements, and some drivers prepare again.",
+        axes: "",
+    },
+    Rule {
         id: "MG807",
         name: "migration-ends-its-transaction",
         description: "A SQL migration ends, with a top-level COMMIT (or END, ROLLBACK), the transaction its migration tool runs it in. What came before is then permanent: a statement failing after it leaves the migration half applied, and the tool records it as failed or not at all. Read from the file's text, for the tools whose definition says how they wrap a migration (each file, or the whole run), unless the file opts out the tool's way.",

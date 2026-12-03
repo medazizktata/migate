@@ -43,6 +43,16 @@ error from its text (MG107), rows or not, in a check with a `[sandbox]` section;
 exempt, and a marker accepts a deliberate emptying. So is an `UPDATE` with no `WHERE` that sets a column the base
 version had to one literal in every row; a backfill of a column the change adds, or a value computed per row, passes.
 
+## Statements a running app keeps prepared
+
+A running app keeps its prepared statements across a deploy; a fresh test process does not. On PostgreSQL, where
+`pg_stat_statements` is installed (its contrib package), migate records the statements the base version's tests run,
+prepares each on a session that stays open across the migrations, and plans it again afterwards without running it
+(MG814). A statement that names what the migrations removed is an error. One whose result changed shape, a `SELECT *`
+on a table that gained a column ("cached plan must not change result type", GitLab #5171), is a warning: it fails an
+app that keeps statements prepared, and a driver that prepares again recovers. Without the extension, an MG801 note
+says the check did not run.
+
 ## Transactions
 
 A SQL migration whose top-level `COMMIT` (or `END`, `ROLLBACK`) ends the transaction its tool runs it in is a warning
