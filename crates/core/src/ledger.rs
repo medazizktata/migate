@@ -5,8 +5,8 @@
 //! - MG002 an applied migration was removed;
 //! - MG003 a ledger entry was rewritten or removed compared with the base branch (the ledger is append-only, which closes
 //!   the bypass where one pull request edits a migration and rewrites its hash);
-//! - MG007 an applied migration's comments or layout changed but its code did not: an error where the migrator checksums
-//!   the whole file (Flyway fails `validate` in production), a note elsewhere.
+//! - MG007 an applied migration's comments or layout changed but its code did not, by migate's reading: an error, like
+//!   MG001, since that reading can be wrong; the separate rule only words the finding.
 
 use std::collections::BTreeMap;
 
@@ -127,22 +127,23 @@ pub fn check(
             continue;
         }
         if actual.code_sha256 == expected.code_sha256 {
-            let (severity, why) = match checksum {
-                MigratorChecksum::WholeFile => (
-                    Severity::Error,
-                    "the migrator checksums the whole file, so production will refuse to migrate",
-                ),
-                MigratorChecksum::None => (
-                    Severity::Note,
-                    "the migrator does not check this, so it is harmless",
-                ),
+            // An error either way: migate's comment reader can misread a real edit, so it may word the finding but never
+            // pass it (the rule raw-hashing tools follow: any byte change to an applied migration fails).
+            let why = match checksum {
+                MigratorChecksum::WholeFile => {
+                    "the migrator checksums the whole file, so production will refuse to migrate"
+                }
+                MigratorChecksum::None => {
+                    "migate's reading of comments can be wrong, and production never runs this file again"
+                }
             };
             findings.push(Finding::new(
                 "MG007",
-                severity,
+                Severity::Error,
                 id,
                 format!(
-                    "only comments or layout changed in a migration production already ran; {why}"
+                    "only comments or layout appear to have changed in a migration production already ran; {why}: \
+                     revert the edit"
                 ),
             ));
         } else {
@@ -261,14 +262,14 @@ mod tests {
     }
 
     #[test]
-    fn mg007_a_comment_only_edit_is_a_note_where_the_migrator_does_not_check() {
+    fn mg007_a_comment_only_edit_is_an_error_where_the_migrator_does_not_check() {
+        // The comment reader decides only the message, never the verdict: a real edit it misreads must still fail.
         let a = file("0001", ONE);
         let l = ledger(&[&a]);
         let commented = file("0001", "-- explain why\nCREATE TABLE a (id int);\n");
-        assert_eq!(
-            rules(&check(&l, &l, &[commented], MigratorChecksum::None)),
-            vec![("MG007", Severity::Note)]
-        );
+        let found = check(&l, &l, &[commented], MigratorChecksum::None);
+        assert_eq!(rules(&found), vec![("MG007", Severity::Error)]);
+        assert!(found[0].message.contains("revert"), "{}", found[0].message);
     }
 
     #[test]

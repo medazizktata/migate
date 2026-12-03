@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **MG007 is now an error for every migration tool** (it was a note, exit 0, where the tool checksums nothing): an
+  applied migration whose edit seems to touch only comments or layout fails like MG001. migate's comment reader
+  misread real edits as comments in two independent tests, so it now chooses only the wording. Revert such an edit.
 - **MySQL engine (8.4):** `engine = "mysql"` under `[sandbox]` runs the check on a throwaway MySQL server in a
   container (`mysql:8.4`, or the `image` you name) through `docker`, with no MySQL installed: the schema diff and its
   rules, the base version's tests, lost rows and values, and privileges (MG211). `{url}` connects as root and

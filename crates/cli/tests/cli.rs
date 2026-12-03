@@ -307,15 +307,19 @@ fn an_edit_to_a_migration_main_recorded_after_the_branch_point_is_mg001() {
 }
 
 #[test]
-fn mg007_a_comment_only_edit_is_a_note() {
+fn mg007_a_comment_only_edit_fails_even_where_the_migrator_does_not_check() {
+    // Rails checksums nothing; the edit still fails, since migate's comment reader decides the wording, not the verdict.
     let r = rails();
     r.write(
         TOTAL,
         &format!("# why: totals for invoices\n{}", r.read(TOTAL)),
     );
     let (code, out, _) = r.check("rails");
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("note    MG007"), "{out}");
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.contains("error   MG007") && out.contains("revert the edit"),
+        "{out}"
+    );
 }
 
 #[test]

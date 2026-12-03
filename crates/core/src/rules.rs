@@ -68,7 +68,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG007",
         name: "applied-migration-comment-edit",
-        description: "Only comments or layout changed in a migration production already ran. Harmless unless the migration tool checksums the whole file.",
+        description: "Only comments or layout appear to have changed in a migration production already ran. An error like MG001: migate's reading of comments can be wrong, and a tool that checksums the whole file refuses to migrate. Revert the edit.",
         axes: "",
     },
     Rule {

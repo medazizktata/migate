@@ -78,10 +78,11 @@ serving traffic, and does it match what production actually ran?**
    hand (dbmate, Supabase, Wrangler D1) a use counts only when the column's name is within three lines of its table's
    name; code stored in the database (a function's body) is not searched.*
 3. **The migration record.** It keeps a hash of every migration production has run. Editing or deleting one fails the
-   gate; so does quietly rewriting the record. A comment-only edit is told apart from a real one. *Built, once
-   `migate ledger record` has recorded what production ran: with no ledger file nothing is frozen, and the output does
-   not say so. Limits: the comment-only test misreads some syntax as comments (see "Known limits"), and a change that
-   moves `ledger` in `migate.toml` is not flagged.*
+   gate; so does quietly rewriting the record. An edit that seems to touch only comments fails too (MG007, worded
+   apart from a real edit, MG001), since reading comments can go wrong. *Built, once `migate ledger record` has
+   recorded what production ran: with no ledger file nothing is frozen, and the output does not say so. Limits: the
+   comment reader misreads some syntax, which changes only the finding's wording; a change that moves `ledger` in
+   `migate.toml` is not flagged.*
 4. **Order.** A migration merged from an old branch is flagged, as an error where your tool would silently skip it.
    *Built.*
 
