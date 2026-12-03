@@ -39,6 +39,13 @@ pub fn file_at_base(root: &Path, base: &str, rel: &str) -> Result<AtBase, String
     ))
 }
 
+/// The commit where HEAD branched off `base`, when git can find one (a shallow clone may not have it).
+pub fn fork_point(root: &Path, base: &str) -> Option<String> {
+    let out = git(root, &["merge-base", base, "HEAD"]).ok()?;
+    let commit = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !commit.is_empty()).then_some(commit)
+}
+
 /// Variables that point git at another repository. Git sets some of them for hooks, so `migate check` run from a hook
 /// would otherwise act on the hook's repository (or fail: `.git/index` is not a path inside a worktree).
 const RELOCATING: [&str; 7] = [

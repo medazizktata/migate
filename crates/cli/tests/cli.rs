@@ -218,6 +218,60 @@ fn mg003_rewriting_the_ledger_fails() {
     assert!(out.contains("MG003"), "{out}");
 }
 
+const NOTE: &str = "db/migrate/20260103000000_add_note.rb";
+const NOTE_RB: &str = "class AddNote < ActiveRecord::Migration[8.1]\n  def change\n    add_column :orders, :note, :text\n  end\nend\n";
+
+#[test]
+fn a_release_main_records_after_the_branch_point_is_not_a_removal() {
+    // The pull request branched before main shipped and recorded another migration: merging is clean, so neither the
+    // missing file nor the missing ledger entry is something this change removed.
+    let r = rails();
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        "db/migrate/20260104000000_add_tax.rb",
+        &NOTE_RB
+            .replace("AddNote", "AddTax")
+            .replace(":note, :text", ":tax, :integer"),
+    );
+    r.commit("tax");
+    r.git(&["checkout", "-q", "main"]);
+    r.write(NOTE, NOTE_RB);
+    assert!(
+        r.record("rails", &["20260103000000_add_note"])
+            .status
+            .success()
+    );
+    r.commit("release");
+    r.git(&["checkout", "-q", "pr"]);
+    let (code, out, _) = r.check("rails");
+    assert_eq!(code, 0, "{out}");
+    assert!(!out.contains("MG002") && !out.contains("MG003"), "{out}");
+}
+
+#[test]
+fn an_edit_to_a_migration_main_recorded_after_the_branch_point_is_mg001() {
+    // The migration was on main, not yet run, when the branch started; main then shipped it. Production runs the
+    // original, so the branch's edit is MG001 even though its own ledger predates the release.
+    let r = rails();
+    r.write(NOTE, NOTE_RB);
+    r.commit("note, not shipped yet");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(NOTE, &NOTE_RB.replace(":text", ":string"));
+    r.commit("edit");
+    r.git(&["checkout", "-q", "main"]);
+    assert!(
+        r.record("rails", &["20260103000000_add_note"])
+            .status
+            .success()
+    );
+    r.commit("release");
+    r.git(&["checkout", "-q", "pr"]);
+    let (code, out, _) = r.check("rails");
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("MG001") && out.contains("add_note"), "{out}");
+    assert!(!out.contains("MG003"), "{out}");
+}
+
 #[test]
 fn mg007_a_comment_only_edit_is_a_note() {
     let r = rails();

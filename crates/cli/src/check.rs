@@ -224,7 +224,32 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
         found_any(&project, s)?;
     }
 
-    let mut findings = ledger::check(&base, &head, &project.files, s.migrator.checksum());
+    // The ledger where this change branched off is what it may not rewrite: entries the base branch recorded since
+    // (a release shipped meanwhile) are no removal of this change's, and merging keeps them.
+    let at_fork = match crate::git::fork_point(&s.root, &s.base) {
+        Some(fork) => match file_at_base(&s.root, &fork, &s.ledger)? {
+            AtBase::Found(text) => {
+                ledger_file::parse(&text, &format!("{fork}:{}", s.ledger), s.ledger_format)?
+            }
+            AtBase::Absent => Ledger::new(),
+        },
+        None => base.clone(),
+    };
+    let mut findings = ledger::check(&at_fork, &head, &project.files, s.migrator.checksum());
+    // Those later entries still say what production runs: this change's copy of such a migration must match them.
+    let since: Ledger = base
+        .iter()
+        .filter(|(id, _)| !at_fork.contains_key(*id) && project.files.iter().any(|f| &f.id == *id))
+        .map(|(id, e)| (id.clone(), e.clone()))
+        .collect();
+    for f in ledger::check(&since, &since, &project.files, s.migrator.checksum()) {
+        if !findings
+            .iter()
+            .any(|g| g.rule == f.rule && g.object == f.object)
+        {
+            findings.push(f);
+        }
+    }
 
     // What production ran, as versions the order models compare (the ledger stores ids).
     let version_of: BTreeMap<&str, &str> = project
