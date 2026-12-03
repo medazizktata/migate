@@ -20,8 +20,10 @@ pub enum Lang {
     /// JavaScript and TypeScript: `//` and `/* */`; strings `'…'`, `"…"` and template literals.
     /// shortcut: a regex literal containing `//` or a quote is not recognised; upgrade to a real tokenizer if one appears.
     CLike,
-    /// Python and Ruby: `#`; strings `'…'`, `"…"` and Python triple quotes.
+    /// Ruby: `#`; strings `'…'` and `"…"`. A heredoc (`<<~SQL`) makes every edit count as code: its `#` is text.
     Hash,
+    /// Python: as `Hash`, with triple quotes, and its line breaks and indentation kept, since they are code.
+    Python,
     /// Anything else: no comment is recognised, so every edit counts as code.
     Unknown,
 }
@@ -35,7 +37,8 @@ impl Lang {
         {
             Some("sql") => Lang::Sql,
             Some("ts" | "mts" | "cts" | "js" | "mjs" | "cjs") => Lang::CLike,
-            Some("py" | "rb") => Lang::Hash,
+            Some("rb") => Lang::Hash,
+            Some("py") => Lang::Python,
             _ => Lang::Unknown,
         }
     }
@@ -58,6 +61,8 @@ pub fn digests(bytes: &[u8], lang: Lang) -> Digests {
     let sha256 = hex_sha256(&normalised);
     let code_sha256 = match (lang, std::str::from_utf8(&normalised)) {
         (Lang::Unknown, _) | (_, Err(_)) => sha256.clone(), // not text we can read: every edit counts as code
+        // Syntax the stripper cannot tell from a comment: every edit counts as code, never as comment-only.
+        (_, Ok(text)) if beyond_the_stripper(text, lang) => sha256.clone(),
         (_, Ok(text)) => hex_sha256(code_only(text, lang).as_bytes()),
     };
     Digests {
@@ -93,12 +98,43 @@ fn hex_sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The text with comments removed and every run of whitespace outside strings collapsed to one space.
+/// Whether `text` holds syntax [`code_only`] cannot read exactly: a JavaScript regex literal (a `/` where a value
+/// starts, whose `//` or `/*` would read as a comment), or a Ruby heredoc (whose `#` is text).
+fn beyond_the_stripper(text: &str, lang: Lang) -> bool {
+    match lang {
+        Lang::CLike => {
+            let c: Vec<char> = text.chars().collect();
+            (0..c.len()).any(|i| {
+                c[i] == '/'
+                    && !matches!(c.get(i + 1), Some('/' | '*'))
+                    && c[..i]
+                        .iter()
+                        .rev()
+                        .find(|ch| !ch.is_ascii_whitespace())
+                        .is_none_or(|p| "(,=:[!&|?{};+".contains(*p))
+            })
+        }
+        Lang::Hash => {
+            text.contains("<<~") || text.contains("<<-") || {
+                let c: Vec<char> = text.chars().collect();
+                c.windows(3).any(|w| {
+                    w[0] == '<' && w[1] == '<' && (w[2].is_ascii_uppercase() || w[2] == '\'')
+                })
+            }
+        }
+        _ => false,
+    }
+}
+
+/// The text with comments removed and every run of whitespace outside strings collapsed to one space; in Python, a
+/// run that holds a line break becomes one line break and the next line's indentation.
 pub fn code_only(text: &str, lang: Lang) -> String {
     let c: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     let mut pending_space = false;
+    // Python: the pending whitespace held a line break, and the indentation after the last one.
+    let (mut pending_break, mut indent) = (false, String::new());
     let at = |i: usize, s: &str| {
         s.chars()
             .enumerate()
@@ -110,7 +146,7 @@ pub fn code_only(text: &str, lang: Lang) -> String {
         let line_comment = match lang {
             Lang::Sql => at(i, "--"),
             Lang::CLike => at(i, "//"),
-            Lang::Hash => c[i] == '#',
+            Lang::Hash | Lang::Python => c[i] == '#',
             Lang::Unknown => false,
         };
         if line_comment {
@@ -132,15 +168,29 @@ pub fn code_only(text: &str, lang: Lang) -> String {
             pending_space = true;
             continue;
         }
-        if c[i].is_whitespace() {
+        // ASCII only: a non-breaking space is no separator to a database or a language, so it stays code.
+        if c[i].is_ascii_whitespace() {
+            if c[i] == '\n' {
+                pending_break = true;
+                indent.clear();
+            } else if pending_break {
+                indent.push(c[i]);
+            }
             pending_space = true;
             i += 1;
             continue;
         }
         if pending_space && !out.is_empty() {
-            out.push(' ');
+            if lang == Lang::Python && pending_break {
+                out.push('\n');
+                out.push_str(&indent);
+            } else {
+                out.push(' ');
+            }
         }
         pending_space = false;
+        pending_break = false;
+        indent.clear();
 
         // Strings are copied verbatim, comment markers and whitespace inside them included.
         if let Some(end) = string_end(&c, i, lang) {
@@ -161,7 +211,7 @@ fn string_end(c: &[char], i: usize, lang: Lang) -> Option<usize> {
             .enumerate()
             .all(|(k, ch)| c.get(i + k) == Some(&ch))
     };
-    if lang == Lang::Hash {
+    if lang == Lang::Python {
         for q in ["\"\"\"", "'''"] {
             if at(i, q) {
                 let mut j = i + 3;
@@ -185,23 +235,31 @@ fn string_end(c: &[char], i: usize, lang: Lang) -> Option<usize> {
     }
     let quote = c[i];
     let is_quote = match lang {
-        Lang::Sql => quote == '\'' || quote == '"',
+        // SQLite's [bracketed] and `backtick` identifiers are copied whole, as strings are.
+        Lang::Sql => matches!(quote, '\'' | '"' | '`' | '['),
         Lang::CLike => quote == '\'' || quote == '"' || quote == '`',
-        Lang::Hash => quote == '\'' || quote == '"',
+        Lang::Hash | Lang::Python => quote == '\'' || quote == '"',
         Lang::Unknown => false,
     };
     if !is_quote {
         return None;
     }
+    let close = if quote == '[' { ']' } else { quote };
+    // PostgreSQL's E'…' string, where a backslash escapes the next character, \' included.
+    let escapes = lang != Lang::Sql
+        || (quote == '\''
+            && i > 0
+            && matches!(c[i - 1], 'E' | 'e')
+            && (i < 2 || !(c[i - 2].is_alphanumeric() || c[i - 2] == '_')));
     let mut j = i + 1;
     while j < c.len() {
-        if c[j] == '\\' && lang != Lang::Sql {
+        if c[j] == '\\' && escapes {
             j += 2;
             continue;
         }
         // A doubled quote (SQL's escape) needs no case of its own: ending the string there and starting the next one
         // at once keeps the same characters inside strings.
-        if c[j] == quote {
+        if c[j] == close {
             return Some(j + 1);
         }
         j += 1;
@@ -258,11 +316,11 @@ mod tests {
                 r##"SELECT $$ open -- c"##,
             ),
             (
-                Lang::Hash,
+                Lang::Python,
                 r##"x = """a " # b""" # c"##,
                 r##"x = """a " # b""""##,
             ),
-            (Lang::Hash, r##"x = """open # c"##, r##"x = """open # c"##),
+            (Lang::Python, r##"x = """open # c"##, r##"x = """open # c"##),
             (Lang::Hash, r##"x = 'a\\' # c"##, r##"x = 'a\\'"##),
             (Lang::CLike, r##"f("a\\") // c"##, r##"f("a\\")"##),
             (
@@ -277,11 +335,11 @@ mod tests {
                 r##"SELECT 'open -- x"##,
             ),
             (
-                Lang::Hash,
+                Lang::Python,
                 r##"x = """# a \""" # b""" # c"##,
                 r##"x = """# a \""" # b""""##,
             ),
-            (Lang::Hash, r##"x = '''# a''' # c"##, r##"x = '''# a'''"##),
+            (Lang::Python, r##"x = '''# a''' # c"##, r##"x = '''# a'''"##),
             (Lang::Hash, r##"x = 'a\' # b' # c"##, r##"x = 'a\' # b'"##),
             (Lang::CLike, r##"f(`// a`) // c"##, r##"f(`// a`)"##),
             (Lang::CLike, r##"f("a\" // b") // c"##, r##"f("a\" // b")"##),
@@ -293,6 +351,73 @@ mod tests {
 
     fn same_code(a: &str, b: &str, lang: Lang) -> bool {
         digests(a.as_bytes(), lang).code_sha256 == digests(b.as_bytes(), lang).code_sha256
+    }
+
+    #[test]
+    fn real_edits_behind_syntax_the_stripper_misread_change_the_code_hash() {
+        // Each pair: a real edit hidden, before, behind a form the stripper read as a comment or as whitespace.
+        let cases = [
+            // A PostgreSQL E'' string, where \' does not end the string.
+            (
+                Lang::Sql,
+                r"INSERT INTO t VALUES (E'it\'s -- ok');",
+                r"INSERT INTO t VALUES (E'it\'s -- ok'); DELETE FROM users;",
+            ),
+            // SQLite's [bracketed] and `backtick` identifiers.
+            (
+                Lang::Sql,
+                "CREATE TABLE [a--b] (x INT);",
+                "CREATE TABLE [a--b] (x TEXT);",
+            ),
+            (
+                Lang::Sql,
+                "CREATE TABLE `a--b` (x INT);",
+                "CREATE TABLE `a--b` (x TEXT);",
+            ),
+            // A non-breaking space is no whitespace to the database: `a b` and `a\u{a0}b` differ.
+            (Lang::Sql, "SELECT a b FROM t;", "SELECT a\u{a0}b FROM t;"),
+            // A JavaScript regex literal holding /*, read as a comment's start.
+            (
+                Lang::CLike,
+                "s.replace(/\\/*$/, ''); db.run('a'); /* end */",
+                "s.replace(/\\/*$/, ''); db.run('b'); /* end */",
+            ),
+            // Python's indentation is code.
+            (
+                Lang::Python,
+                "if x:\n    a()\nb()\n",
+                "if x:\n    a()\n    b()\n",
+            ),
+            // A Ruby heredoc's # is the heredoc's text (PostgreSQL's XOR here), not a comment.
+            (
+                Lang::Hash,
+                "execute <<~SQL\n  SELECT 1 # 2\nSQL\n",
+                "execute <<~SQL\n  SELECT 1 # 3\nSQL\n",
+            ),
+        ];
+        for (lang, before, after) in cases {
+            assert_ne!(
+                digests(before.as_bytes(), lang).code_sha256,
+                digests(after.as_bytes(), lang).code_sha256,
+                "{before:?} -> {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_comment_and_blank_line_edits_keep_the_code_hash() {
+        let before = "if x:\n    a()  # why\nb()\n";
+        for after in [
+            "if x:\n    a()  # because\nb()\n",
+            "if x:\n\n    a()  # why\n\nb()\n",
+            "# note\nif x:\n    a()\nb()\n",
+        ] {
+            assert_eq!(
+                digests(before.as_bytes(), Lang::Python).code_sha256,
+                digests(after.as_bytes(), Lang::Python).code_sha256,
+                "{after:?}"
+            );
+        }
     }
 
     #[test]
@@ -413,7 +538,7 @@ mod tests {
         );
         assert_eq!(
             Lang::from_path("shop/migrations/0001_initial.py"),
-            Lang::Hash
+            Lang::Python
         );
         assert_eq!(Lang::from_path("V1__init.xml"), Lang::Unknown);
     }

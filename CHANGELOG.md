@@ -25,6 +25,10 @@
   still prints its JSON or SARIF failure document.
 - **Moving the ledger in a change no longer unfreezes migrations:** the base ledger is read where the base's own
   `migate.toml` keeps it.
+- **A real edit to an applied migration no longer passes as comment-only (MG007)** behind PostgreSQL `E''` strings,
+  SQLite `[...]` or backtick identifiers, a non-breaking space, a JavaScript regex literal, a Ruby heredoc, or a
+  change of Python indentation. Python's line structure now counts as code, so a comment-only edit to a Python
+  migration recorded by an earlier migate reads as MG001 once.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
