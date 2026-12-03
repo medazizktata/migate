@@ -161,7 +161,8 @@ pub struct Sandbox {
 /// A duration such as `90s`, `30m` or `2h`.
 pub fn duration(text: &str) -> Result<std::time::Duration, String> {
     let text = text.trim();
-    let (number, unit) = text.split_at(text.len().saturating_sub(1));
+    // The unit is the last character, which may be more than one byte (`5é` is refused, not a panic).
+    let (number, unit) = text.split_at(text.char_indices().last().map_or(0, |(i, _)| i));
     let seconds = match unit {
         "s" => 1,
         "m" => 60,
@@ -201,7 +202,8 @@ mod tests {
         assert_eq!(duration(" 2h "), Ok(Duration::from_secs(7200)));
         // u64::MAX hours overflows the seconds.
         for bad in [
-            "",
+            "5é",
+            "é",
             "0m",
             "30",
             "m",
