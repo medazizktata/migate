@@ -19,8 +19,9 @@ skip = '^__'
 comment = '#'
 [history]
 kind = "full"
-# shortcut: `||` works on SQLite and Postgres, not MySQL (CONCAT); add a per-engine query when MySQL lands.
 query = "SELECT app || '/' || name FROM django_migrations"
+# MySQL reads `||` as OR.
+mysql = "SELECT CONCAT(app, '/', name) FROM django_migrations"
 
 [migrate]
 command = "python manage.py migrate"

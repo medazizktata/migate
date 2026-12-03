@@ -125,6 +125,7 @@ fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> 
             if let Some(query) = &file.history_query {
                 m.history.query = query.clone();
                 m.history.postgres = None;
+                m.history.mysql = None;
             }
             m
         },

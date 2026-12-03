@@ -171,6 +171,9 @@ pub struct History {
     /// The same query where Postgres keeps the history elsewhere (Drizzle uses its own schema); `query` otherwise.
     #[serde(default)]
     pub postgres: Option<String>,
+    /// The same query in MySQL's dialect, where `query` is not (`||` is OR there, not concatenation).
+    #[serde(default)]
+    pub mysql: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -193,6 +196,8 @@ pub struct Migrate {
     pub files: Option<String>,
     /// Where the tool writes the database when it picks the file name itself (a `*` in the file name matches).
     pub database: Option<String>,
+    /// The command on MySQL, where `command` does not run there (an option only PostgreSQL's URL takes).
+    pub mysql: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1650,6 +1655,31 @@ mod tests {
                     "{}: {}",
                     m.id,
                     m.migrate.command
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bundled_history_queries_and_commands_run_on_mysql() {
+        // The tools that support MySQL; Payload, Supabase and Wrangler D1 do not.
+        for id in ["prisma", "drizzle", "rails", "django", "dbmate"] {
+            let m = get(id).unwrap().unwrap();
+            // MySQL reads `||` as OR, and its driver for dbmate takes `sslmode` for a server variable.
+            if m.history.query.contains("||") {
+                let mysql = m.history.mysql.as_deref().unwrap_or_default();
+                assert!(
+                    mysql.contains("CONCAT(") && !mysql.contains("||"),
+                    "{}",
+                    m.id
+                );
+            }
+            if m.migrate.command.contains("sslmode") {
+                let mysql = m.migrate.mysql.as_deref().unwrap_or_default();
+                assert!(
+                    mysql.contains("{url}") && !mysql.contains("sslmode"),
+                    "{}",
+                    m.id
                 );
             }
         }

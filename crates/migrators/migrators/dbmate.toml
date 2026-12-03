@@ -21,6 +21,8 @@ query = "SELECT version FROM schema_migrations"
 
 [migrate]
 command = 'dbmate --url "{url}?sslmode=disable" up'
+# dbmate passes the URL's options on to the MySQL driver, which reads sslmode as a server variable and fails.
+mysql = 'dbmate --url "{url}" up'
 env = {}
 
 [references]
