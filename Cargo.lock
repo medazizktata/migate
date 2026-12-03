@@ -520,6 +520,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "migate-engine-mysql"
+version = "0.1.0"
+dependencies = [
+ "migate-core",
+ "serde_json",
+]
+
+[[package]]
 name = "migate-engine-postgres"
 version = "0.1.0"
 dependencies = [
