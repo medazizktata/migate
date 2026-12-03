@@ -37,6 +37,10 @@ pub struct CheckArgs {
     /// The branch the pull request merges into; its ledger is the append-only reference [default: origin/main]
     #[arg(long)]
     pub base: Option<String>,
+    /// Fail (exit 2) on anything not checked: no [sandbox], no ledger, tests not run, no rows, another engine version
+    /// than production's (or `strict = true` in migate.toml)
+    #[arg(long)]
+    pub strict: bool,
     /// Output format
     #[arg(long, value_enum, default_value_t = Format::Text)]
     pub format: Format,
@@ -86,6 +90,7 @@ struct Settings {
     base: String,
     sandbox: Option<config::Sandbox>,
     rehearsal: Option<config::Rehearsal>,
+    strict: bool,
 }
 
 fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> {
@@ -132,6 +137,7 @@ fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> 
             .unwrap_or_else(|| "origin/main".into()),
         sandbox: file.sandbox,
         rehearsal: file.rehearsal,
+        strict: file.strict.unwrap_or(false),
     })
 }
 
@@ -157,7 +163,10 @@ pub fn check(args: &CheckArgs) -> Outcome {
     let result =
         settings(&args.common, args.base.as_ref()).and_then(|s| run_check(&s).map(|r| (s, r)));
     match result {
-        Ok((s, c)) => {
+        Ok((s, mut c)) => {
+            if args.strict || s.strict {
+                strict(&mut c.findings, s.sandbox.is_none());
+            }
             let cx = Context {
                 migrator: &s.migrator.id,
                 base: &s.base,
@@ -562,6 +571,28 @@ pub fn record(args: &RecordArgs) -> Outcome {
             eprintln!("migate: could not record: {e}");
             Outcome::CouldNotCheck
         }
+    }
+}
+
+/// `--strict`: whatever was not checked fails the gate, since exit 0 must mean "checked and safe". The not-checked
+/// findings (MG801, MG806, the tests not run) become errors, and a check with no `[sandbox]` gets one.
+fn strict(findings: &mut Vec<Finding>, no_sandbox: bool) {
+    for f in findings.iter_mut() {
+        let unchecked = matches!(f.rule, "MG801" | "MG806")
+            || (f.rule == "MG810" && f.severity == Severity::Note);
+        if unchecked && f.severity != Severity::Error {
+            f.severity = Severity::Error;
+            f.message = format!("{} (--strict)", f.message);
+        }
+    }
+    if no_sandbox {
+        findings.push(Finding::new(
+            "MG801",
+            Severity::Error,
+            "sandbox",
+            "not checked: no [sandbox] in migate.toml, so the primary check (the live version's tests on the migrated \
+             database) did not run (--strict)",
+        ));
     }
 }
 

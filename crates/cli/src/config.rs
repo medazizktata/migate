@@ -57,6 +57,8 @@ pub struct Config {
     pub migrations_dir: Option<String>,
     pub sandbox: Option<Sandbox>,
     pub rehearsal: Option<Rehearsal>,
+    /// `migate check --strict` by default: anything not checked fails the gate.
+    pub strict: Option<bool>,
 }
 
 /// `[rehearsal]`: the commands that make and manage a copy of production for `migate rehearse`. Each runs with

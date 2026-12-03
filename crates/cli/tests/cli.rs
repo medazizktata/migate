@@ -156,6 +156,35 @@ fn a_project_without_a_ledger_yet_passes() {
 }
 
 #[test]
+fn strict_fails_whatever_was_not_checked() {
+    // No ledger and no [sandbox]: a plain run passes with notes, a strict one fails on both.
+    let r = Repo::new();
+    r.write(ORDERS, "create_table :orders\n");
+    r.commit("adopting migate");
+    let out = r.migate(&["check", "--migrator", "rails", "--base", "main", "--strict"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("error   MG801  migate-ledger.json"), "{text}");
+    assert!(text.contains("no [sandbox]"), "{text}");
+    // The same from migate.toml.
+    r.write(
+        "migate.toml",
+        "migrator = \"rails\"\nbase = \"main\"\nstrict = true\n",
+    );
+    r.commit("strict");
+    assert_eq!(r.migate(&["check"]).status.code(), Some(2));
+    // Everything checked: a ledger, and nothing else unchecked but the sandbox.
+    let r = rails();
+    let out = r.migate(&["check", "--migrator", "rails", "--base", "main", "--strict"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        !text.contains("migate-ledger.json"),
+        "the ledger is there: {text}"
+    );
+}
+
+#[test]
 fn mg001_editing_an_applied_migration_fails() {
     let r = rails();
     r.write(TOTAL, &r.read(TOTAL).replace(":integer", ":bigint"));
