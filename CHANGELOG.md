@@ -10,6 +10,11 @@
   start from the seed alone. With no row in any table, an MG801 note says lost data was not checked (it used to pass
   silently).
 - **PostgreSQL:** roles a migration creates no longer break the database's reset between test runs.
+- **The live version is the deployed one.** `migate ledger record` also writes the commit it runs at to
+  `<ledger>.deployed`; `migate check` runs that version's tests, not the base branch's tip. Without the record, a base
+  branch holding migrations production has not run is a warning (MG801).
+- **No false MG002 or MG003 on a branch opened before a release:** the ledger is compared where the branch started,
+  and entries recorded on the base branch since still freeze their files.
 - **`migate rules [ID]`** prints every rule, or one, with what it risks and what it means.
 - **Docs:** unbuilt features marked planned, the Rails pre-boot limit stated, the sandbox's cleared environment and
   `pass_env` documented, and out-of-order migrations described as a warning for five tools.
