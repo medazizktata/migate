@@ -96,7 +96,7 @@ jobs:
         run: |
           matrix=$(bash scripts/ci-versions.sh engines "$EVENT")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          for e in $(echo "$matrix" | tr -d '[]",' | tr ' ' '\n'); do
+          for e in $(echo "$matrix" | tr -d '[]"' | tr ',' ' '); do
             echo "::notice::$e: $(bash scripts/ci-versions.sh versions "$e" "$EVENT")"
           done
 
