@@ -60,6 +60,9 @@
   a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
+- **A password a command prints no longer reaches `migate check`'s output:** a URL in the migrate, seed or test
+  command's output (MG803, MG810, the reason a run could not check, the retry lines) is shown as `scheme://***@host`
+  in text, JSON and SARIF, as `migate release` already did. Only URLs are recognised.
 - **A run no longer removes another live run's folder or container:** the cleanup of runs killed outright judged a
   process dead whenever the `kill` command failed, so on a system without one (slim container images) every
   concurrent run of the same user lost its folder, and another user's live sandbox container could be removed. It now

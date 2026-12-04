@@ -361,13 +361,18 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
         // A sandbox that cannot check must not hide what the ledger and the order rules found without it.
         let (live, warning) = live_version(s, &base)?;
         findings.extend(warning);
+        // Commands' own output reaches findings and the reason a run could not check: it can print a URL's password.
         match crate::sandbox::run(cfg, &s.migrator, &s.root, &live) {
             Ok((found, engine, untested)) => {
-                findings.extend(found);
+                findings.extend(found.into_iter().map(|mut f| {
+                    f.object = redact(&f.object);
+                    f.message = redact(&f.message);
+                    f
+                }));
                 sandbox = Some(engine);
-                not_checked = untested;
+                not_checked = untested.map(|e| redact(&e));
             }
-            Err(e) => not_checked = Some(e),
+            Err(e) => not_checked = Some(redact(&e)),
         }
     }
     let files = project
@@ -583,7 +588,7 @@ fn run_rehearse(s: &Settings) -> Result<Rehearsal, String> {
 }
 
 /// `text` with the credentials in any URL hidden: `postgres://user:secret@host` becomes `postgres://***@host`.
-fn redact(text: &str) -> String {
+pub(crate) fn redact(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(i) = rest.find("://") {

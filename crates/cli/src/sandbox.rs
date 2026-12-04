@@ -349,7 +349,7 @@ pub fn run(
         // since their failure is a finding (MG803).
         eprintln!(
             "migate: the migrate command failed at {base}; running it once again:\n{}",
-            tail(&out)
+            crate::check::redact(&tail(&out))
         );
         out = kept.save("base-migrate-again", sh(&migrate, &base_dir, &migrate_env)?)?;
     }
@@ -409,7 +409,7 @@ pub fn run(
             // One retry: a one-off flake (a busy database while a runtime starts) should not cost the verdict.
             eprintln!(
                 "migate: the base version's tests failed on their own database; running them once again:\n{}",
-                tail(&out)
+                crate::check::redact(&tail(&out))
             );
             out = kept.save("base-test-again", sh(&vars(test), &base_dir, &env)?)?;
         }

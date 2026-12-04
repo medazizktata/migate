@@ -1837,6 +1837,45 @@ fn a_run_cleans_up_what_a_killed_run_left_behind() {
 }
 
 #[test]
+fn a_url_a_command_prints_reaches_no_report_with_its_password() {
+    const SECRET: &str = "hunter2-not-real";
+    let shout = format!("echo postgres://app:{SECRET}@db.example/app; exit 1");
+    // Before any migration the base tests fail: the run cannot check, and says why with their output.
+    let early = sandbox_repo(
+        &SANDBOX_TOML.replace("python3 old_app.py", &shout),
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    // After one, the old version fails on the migrated database: its output is in the MG810 finding.
+    let late = sandbox_repo(
+        &SANDBOX_TOML.replace(
+            "python3 old_app.py",
+            &format!("python3 old_app.py || {{ {shout}; }}"),
+        ),
+        "ALTER TABLE users DROP COLUMN legacy;",
+    );
+    // A migrate command that fails at the base: retried once, its output in the progress line, then could not check.
+    let setup = sandbox_repo(
+        &SANDBOX_TOML.replace("python3 apply.py", &shout),
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    for (r, code) in [(&early, 3), (&late, 2), (&setup, 3)] {
+        for format in ["text", "json", "sarif"] {
+            let out = r.migate(&["check", "--format", format]);
+            let all = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.status.code(), Some(code), "{format}: {all}");
+            assert!(
+                all.contains("***@db.example") && !all.contains(SECRET),
+                "{format}: {all}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_live_runs_folder_is_kept_whatever_the_kill_command_says() {
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
     let own_tmp = std::env::temp_dir().join(format!("migate-alive-test-{}", std::process::id()));
