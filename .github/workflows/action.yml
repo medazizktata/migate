@@ -1,0 +1,53 @@
+name: action
+# The GitHub Action (action.yml) on a sample repository, on the runners its releases cover: a clean change passes and
+# an edited applied migration fails. After every published release, or by hand with a release's tag.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release to test (v0.2.0)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sample:
+    name: the action on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    env:
+      VERSION: ${{ inputs.version || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install it (the action puts migate on PATH)
+        uses: ./
+        with:
+          version: ${{ env.VERSION }}
+          args: --version
+      - name: a sample repository, its ledger recorded on main, a new migration in the change
+        run: bash scripts/action-sample.sh setup sample
+      - name: a clean change passes
+        uses: ./
+        with:
+          version: ${{ env.VERSION }}
+          working-directory: sample
+      - name: then an applied migration is edited
+        run: bash scripts/action-sample.sh edit sample
+      - id: edited
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.VERSION }}
+          working-directory: sample
+      - if: steps.edited.outcome != 'failure'
+        run: |
+          echo "::error::the action passed a change that edits an applied migration"
+          exit 1

@@ -1,0 +1,55 @@
+name: migate
+description: Check a pull request's database migrations before they reach production (migate check).
+author: medazizktata
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  version:
+    description: The migate release to run (v0.2.0); the action's own tag when unset (uses medazizktata/migate@v0.2.0).
+    default: ""
+  args:
+    description: The migate command and its flags.
+    default: check
+  working-directory:
+    description: Where to run it (the repository's root by default).
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - name: install migate
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version || github.action_ref }}
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) target=x86_64-unknown-linux-musl ;;
+          Linux-ARM64) target=aarch64-unknown-linux-musl ;;
+          macOS-ARM64) target=aarch64-apple-darwin ;;
+          macOS-X64) target=x86_64-apple-darwin ;;
+          *) echo "::error::migate has no release for $RUNNER_OS on $RUNNER_ARCH"; exit 1 ;;
+        esac
+        case "$VERSION" in
+          v[0-9]*) ;;
+          *) echo "::error::set version to a migate release such as v0.2.0 (the action ran at '$VERSION')"; exit 1 ;;
+        esac
+        name="migate-$VERSION-$target"
+        base="https://github.com/medazizktata/migate/releases/download/$VERSION"
+        dir="$RUNNER_TEMP/migate-$VERSION"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 -o "$dir/$name.tar.gz" "$base/$name.tar.gz"
+        curl -fsSL --retry 3 -o "$dir/$name.tar.gz.sha256" "$base/$name.tar.gz.sha256"
+        # The checksum before anything is unpacked or run.
+        (cd "$dir" && shasum -a 256 -c "$name.tar.gz.sha256")
+        tar -xzf "$dir/$name.tar.gz" -C "$dir"
+        echo "$dir/$name" >> "$GITHUB_PATH"
+        "$dir/$name/migate" --version
+    - name: migate ${{ inputs.args }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ARGS: ${{ inputs.args }}
+      # Split on spaces on purpose: ARGS is a command and its flags, passed through the environment, not the script.
+      run: migate $ARGS
