@@ -21,6 +21,7 @@
 //! readback = "pnpm run readback"               # optional: the base version reads every row the head version wrote
 //! target_version = "3.37.2"                     # optional: production's engine version (SQLite 3.37.2, PostgreSQL 15)
 //! settings = { lock_timeout = "5s" }            # optional, PostgreSQL: settings production's role or connection has
+//! time_zone = "Europe/Paris"                    # optional: production's session time zone (UTC when unstated)
 //! keep_output = "migate-output"                 # optional: every command's full output, one file per step
 //! timeout = "60m"                               # optional: the whole run's limit (s, m or h; the default is 60m)
 //!
@@ -150,6 +151,10 @@ pub struct Sandbox {
     /// would (a lock timeout set there counts for MG411).
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
+    /// The time zone production's sessions run in (`Europe/Paris`): every sandbox session and command runs in it, UTC
+    /// when unstated (a `timezone` setting counts too), so a laptop and CI agree. The migrations also run once in a
+    /// distant zone, and a value that comes out different is MG108.
+    pub time_zone: Option<String>,
     /// A PostgreSQL image to run the throwaway database from instead of the machine's own server
     /// (`supabase/postgres:17.6.1.064`), through the `docker` command: its extensions, roles and exact version, as
     /// production has them. The project's commands connect as `postgres`. For MySQL, the image the server runs from
@@ -165,6 +170,30 @@ pub struct Sandbox {
     /// The whole run's time limit (`90s`, `30m`, `2h`; 60 minutes when unset): past it, the running command and the
     /// server are stopped, the run removed, and nothing is checked, as on an interrupt.
     pub timeout: Option<String>,
+}
+
+impl Sandbox {
+    /// The zone every sandbox session and command runs in: `time_zone`, else a `timezone` setting, else UTC.
+    pub fn zone(&self) -> &str {
+        self.time_zone
+            .as_deref()
+            .or_else(|| {
+                self.settings
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("timezone"))
+                    .map(|(_, v)| v.as_str())
+            })
+            .unwrap_or("UTC")
+    }
+
+    /// The settings the server starts with, less the time zone, which [`Sandbox::zone`] sets on its own.
+    pub fn server_settings(&self) -> BTreeMap<String, String> {
+        self.settings
+            .iter()
+            .filter(|(k, _)| !k.eq_ignore_ascii_case("timezone"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
 }
 
 /// A duration such as `90s`, `30m` or `2h`.

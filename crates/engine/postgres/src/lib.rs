@@ -627,6 +627,29 @@ impl engine::Sandbox for Server {
         Ok(Box::new(Db(self)))
     }
 
+    /// The server's default, which a session's own `SET` still overrides; never on a server migate did not create.
+    fn set_time_zone(&self, zone: &str) -> Result<(), String> {
+        if matches!(self.process, Process::External(..)) {
+            return Ok(());
+        }
+        // ALTER SYSTEM runs outside a transaction, so on its own; the reload reaches new sessions a moment later.
+        psql(
+            &self.bin,
+            &self.url,
+            &format!("alter system set timezone = {}", literal(zone)),
+        )?;
+        psql(&self.bin, &self.url, "select pg_reload_conf()")?;
+        for _ in 0..50 {
+            if psql(&self.bin, &self.url, "show timezone")? == zone {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(format!(
+            "the throwaway server did not take the time zone {zone}"
+        ))
+    }
+
     fn finish(&self) -> Result<(), String> {
         let Process::External(hooks, done) = &self.process else {
             return Ok(());

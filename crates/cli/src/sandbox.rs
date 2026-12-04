@@ -116,6 +116,8 @@ pub fn run(
         l.servers.push(child.id());
         Ok(child)
     })?;
+    // Production's zone, UTC when unstated, not the machine's: a laptop and CI must agree.
+    sandbox.set_time_zone(cfg.zone())?;
     let mut placeholders = sandbox.placeholders();
     if let Some(bundle) = migrator.migrate.files.as_deref() {
         let folder = tmp.0.join("files");
@@ -572,10 +574,11 @@ pub fn run(
             ),
         ));
     }
-    let zone_given = cfg
-        .settings
-        .keys()
-        .any(|k| k.eq_ignore_ascii_case("timezone"))
+    let zone_given = cfg.time_zone.is_some()
+        || cfg
+            .settings
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("timezone"))
         || added
             .iter()
             .any(|(p, sql)| p.ends_with(".sql") && migate_core::emptied::sets_time_zone(sql));
@@ -997,10 +1000,11 @@ pub fn rehearse(
             ),
         ));
     }
-    let zone_given = cfg
-        .settings
-        .keys()
-        .any(|k| k.eq_ignore_ascii_case("timezone"));
+    let zone_given = cfg.time_zone.is_some()
+        || cfg
+            .settings
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("timezone"));
     let (findings, _) = migate_core::measured::judge(
         findings,
         &before,
@@ -1066,6 +1070,8 @@ fn command_env(
                 || cfg.pass_env.contains(k)
         })
         .collect();
+    // SQLite's localtime, and the project's own code, read the zone from TZ; the configuration may still set it.
+    env.insert("TZ".into(), cfg.zone().into());
     env.extend(
         migrator
             .migrate

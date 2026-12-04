@@ -416,6 +416,12 @@ impl engine::Sandbox for Server {
         vec![("url", self.url.clone()), ("mysql", self.client())]
     }
 
+    /// The server's default for new sessions (the official images load the named zones).
+    fn set_time_zone(&self, zone: &str) -> Result<(), String> {
+        self.mysql(&format!("set global time_zone = {}", literal(zone)))
+            .map(drop)
+    }
+
     fn open(&self, _history: &str) -> Result<Box<dyn engine::Database + '_>, String> {
         Ok(Box::new(Db(self)))
     }

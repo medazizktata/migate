@@ -76,6 +76,9 @@
   asks the kernel, and only "no such process" counts as dead.
 - **MySQL 26 (`mysql:latest`) can be checked:** the overwritten-values check (MG106) hashed with `MD5()`, which
   MySQL 26 removed, so every run there was exit 3; it now uses `SHA2()`. The MySQL tests pass on 8.0, 8.4 and 26.10.
+- **The sandbox runs in production's time zone, UTC when unstated** (`time_zone` under `[sandbox]`), not the
+  machine's: PostgreSQL and MySQL sessions default to it and every command gets it as `TZ`. A project's own tests that
+  printed local times now see UTC unless `time_zone` says otherwise.
 - **Exit code: MG806 on PostgreSQL and MySQL is now exit 3** (it was a warning, exit 0): with `target_version` set,
   migrations that ran on another major (or another MySQL release) than production's were not checked for what is
   newer, and neither engine has a syntax list (MG701) to fall back on, so `1_000` on a PostgreSQL 15 target passed.

@@ -38,6 +38,12 @@ pub trait Sandbox {
     /// version of this engine.
     fn newer_syntax(&self, sql: &str, target: &str) -> Result<Option<Syntax>, String>;
 
+    /// Make every session started from now on run in `zone` (an IANA name such as `UTC`). Nothing to do for an engine
+    /// whose commands take the zone from their environment (`TZ`, SQLite), or a server migate did not create.
+    fn set_time_zone(&self, _zone: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     /// End the database's life the way its owner said (a copy's `destroy`), and say if that failed: a copy left behind
     /// may hold production's data. Dropping the sandbox does it too, as a last resort that can only warn.
     fn finish(&self) -> Result<(), String> {

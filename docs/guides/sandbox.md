@@ -155,6 +155,14 @@ with `CONCAT`, as MySQL reads `||` as OR. dbmate 2.28, Prisma 6, Drizzle Kit 0.3
 were run end to end on `mysql:8.4` on Linux: each caught a dropped column the old version reads and passed an added
 one. Rails has not been run on MySQL here yet.
 
+## Production's time zone
+
+Every sandbox session and command runs in one time zone: production's when `time_zone` under `[sandbox]` names it
+(`time_zone = "Europe/Paris"`; on PostgreSQL a `timezone` setting counts too), UTC otherwise. It is never the
+machine's, so a laptop and CI agree. PostgreSQL's server takes it as its default and MySQL's as its global zone (a
+session's own `SET` still overrides both); every command gets it as `TZ`, which SQLite's `localtime` and the project's
+own code read. A rehearsal leaves the zone of your copy's server alone.
+
 ## Production's engine version
 
 Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,

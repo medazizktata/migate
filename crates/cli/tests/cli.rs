@@ -1837,6 +1837,39 @@ fn a_run_cleans_up_what_a_killed_run_left_behind() {
 }
 
 #[test]
+fn sqlite_commands_run_in_utc_or_the_zone_production_runs() {
+    // SQLite's localtime follows the process's TZ, so the commands get production's zone, UTC when unstated.
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    let seen = r.dir.join("zone");
+    r.write(
+        "old_app.py",
+        &format!(
+            "import os\nopen({:?}, 'a').write(os.environ.get('TZ', '-') + '\\n')\n{OLD_APP}",
+            seen.to_string_lossy()
+        ),
+    );
+    on_main(&r, "record the zone");
+    for (toml, zone) in [
+        (SANDBOX_TOML.to_string(), "UTC"),
+        (
+            format!("{SANDBOX_TOML}time_zone = \"Asia/Tokyo\"\n"),
+            "Asia/Tokyo",
+        ),
+    ] {
+        r.write("migate.toml", &toml);
+        r.git(&["commit", "-q", "--allow-empty", "-am", "zone"]);
+        let (code, out, err) = sandbox_check(&r, &[("TZ", "Pacific/Auckland")]);
+        assert_eq!(code, 0, "{out}{err}");
+        let text = fs::read_to_string(&seen).unwrap_or_default();
+        assert!(
+            !text.is_empty() && text.lines().all(|l| l == zone),
+            "{text}"
+        );
+        let _ = fs::write(&seen, "");
+    }
+}
+
+#[test]
 fn a_url_a_command_prints_reaches_no_report_with_its_password() {
     const SECRET: &str = "hunter2-not-real";
     let shout = format!("echo postgres://app:{SECRET}@db.example/app; exit 1");
@@ -2200,6 +2233,56 @@ migrate = "sh apply.sh"
 env = { DATABASE_URL = "{url}" }
 test = "sh old_app.sh"
 "#;
+
+/// Commit what is written to `main` too, the version whose tests the sandbox runs, and keep `pr` on top of it.
+fn on_main(r: &Repo, message: &str) {
+    r.git(&["stash", "-q"]);
+    r.git(&["checkout", "-q", "main"]);
+    r.git(&["stash", "pop", "-q"]);
+    r.commit(message);
+    r.git(&["checkout", "-q", "pr"]);
+    r.git(&["rebase", "-q", "main"]);
+}
+
+#[test]
+fn postgres_sessions_run_in_utc_or_the_zone_production_runs() {
+    // The machine's zone (local on a laptop, UTC on CI) must not decide what a zone-dependent statement does.
+    let r = pg_repo("alter table users add column nickname text;");
+    let seen = r.dir.join("zone");
+    r.write(
+        "old_app.sh",
+        &format!(
+            "printf '%s %s\\n' \"$(psql -XAtc 'show timezone' -d \"$DATABASE_URL\")\" \"$TZ\" >> {}\n{PG_OLD_APP}",
+            seen.display()
+        ),
+    );
+    on_main(&r, "record the zone");
+    let zones = |toml: &str| {
+        r.write("migate.toml", toml);
+        r.git(&["commit", "-q", "--allow-empty", "-am", "zone"]);
+        let _ = fs::write(&seen, "");
+        let (code, out, err) = sandbox_check(&r, &[("TZ", "Pacific/Auckland")]);
+        assert_eq!(code, 0, "{out}{err}");
+        fs::read_to_string(&seen).unwrap()
+    };
+    let every = |text: String, zone: &str| {
+        assert!(
+            !text.is_empty() && text.lines().all(|l| l == format!("{zone} {zone}")),
+            "{text}"
+        );
+    };
+    every(zones(PG_TOML), "UTC");
+    every(
+        zones(&format!("{PG_TOML}time_zone = \"Asia/Tokyo\"\n")),
+        "Asia/Tokyo",
+    );
+    every(
+        zones(&format!(
+            "{PG_TOML}settings = {{ timezone = \"America/St_Johns\" }}\n"
+        )),
+        "America/St_Johns",
+    );
+}
 
 fn pg_repo(second: &str) -> Repo {
     pg_repo_from(
