@@ -1,6 +1,6 @@
 name: release
-# A tag v* (made by `just release`): the full suite, a Linux binary with its checksum, then the GitHub release with
-# the CHANGELOG.md section as notes. Run by hand, it is a dry run: the suite and the build, no release.
+# A tag v* (made by `just release`): the full suite, Linux and macOS binaries with checksums, then the GitHub release
+# with the CHANGELOG.md section as notes. Run by hand, it is a dry run: the suite and the build, no release.
 on:
   push:
     tags: ["v*"]
@@ -26,10 +26,22 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  # Static Linux binaries (musl: no glibc floor), and macOS for Apple silicon and Intel, Intel built on the Apple
+  # silicon runner. The Homebrew formula (scripts/homebrew-formula.sh) and the GitHub Action (action.yml) use these.
   build:
-    name: build (x86_64-unknown-linux-gnu)
+    name: build (${{ matrix.target }})
     needs: ci
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,19 +49,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.93.1" # keep equal to rust-toolchain.toml
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: the C compiler musl needs (bundled SQLite)
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
       - name: build and package
         run: |
-          cargo build --release --locked -p migate
-          name="migate-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu"
+          cargo build --release --locked -p migate --target "$TARGET"
+          name="migate-${GITHUB_REF_NAME}-$TARGET"
           mkdir -p "dist/$name"
-          cp target/release/migate LICENSE README.md "dist/$name/"
+          cp "target/$TARGET/release/migate" LICENSE README.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-          "dist/$name/migate" --version
+          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          # Intel on the Apple silicon runner is built, not run.
+          [ "$TARGET" = x86_64-apple-darwin ] || "dist/$name/migate" --version
+          [ "$TARGET" != x86_64-apple-darwin ] || file -b "dist/$name/migate" | grep -q "executable x86_64"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist
+          name: dist-${{ matrix.target }}
           path: dist/*.tar.gz*
 
   release:
@@ -66,7 +86,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
+          pattern: dist-*
+          merge-multiple: true
           path: dist
       - name: release notes from CHANGELOG.md, then the release
         env:
