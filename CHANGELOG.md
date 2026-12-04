@@ -60,6 +60,8 @@
   a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
+- **MySQL 26 (`mysql:latest`) can be checked:** the overwritten-values check (MG106) hashed with `MD5()`, which
+  MySQL 26 removed, so every run there was exit 3; it now uses `SHA2()`. The MySQL tests pass on 8.0, 8.4 and 26.10.
 - **Exit code: MG806 on PostgreSQL and MySQL is now exit 3** (it was a warning, exit 0): with `target_version` set,
   migrations that ran on another major (or another MySQL release) than production's were not checked for what is
   newer, and neither engine has a syntax list (MG701) to fall back on, so `1_000` on a PostgreSQL 15 target passed.

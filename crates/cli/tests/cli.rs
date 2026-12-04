@@ -6188,16 +6188,20 @@ done
 const MY_OLD_APP: &str = r#"$MYSQL --execute="insert into users (email, legacy) values ('a@b.c', 'x'); select id, email, legacy from users"
 "#;
 
-/// The image the MySQL tests run: on the machine they were written on already; another one pulls it.
-const MY_IMAGE: &str = "mysql:8.4";
+/// The image the MySQL tests run: `mysql:8.4`, on the machine they were written on already; another one pulls it.
+/// `MIGATE_TEST_MYSQL_IMAGE` runs them on another release (`mysql:latest`).
+fn my_image() -> String {
+    std::env::var("MIGATE_TEST_MYSQL_IMAGE").unwrap_or_else(|_| "mysql:8.4".into())
+}
 
 /// The MySQL sandbox, its migrate command first copying the run's container name to `named`.
 fn my_toml(named: &std::path::Path, extra: &str) -> String {
     format!(
         "migrator = \"wrangler-d1\"\nbase = \"main\"\n[sandbox]\nengine = \"mysql\"\n\
          migrate = \"cat {{dir}}/mysql-container > {} && sh apply.sh\"\n\
-         env = {{ MYSQL = \"{{mysql}}\" }}\ntest = \"sh old_app.sh\"\nimage = \"{MY_IMAGE}\"\n{extra}",
-        named.display()
+         env = {{ MYSQL = \"{{mysql}}\" }}\ntest = \"sh old_app.sh\"\nimage = \"{}\"\n{extra}",
+        named.display(),
+        my_image()
     )
 }
 
@@ -6241,8 +6245,19 @@ fn mysql_catches_a_dropped_column_the_old_version_reads() {
             && out.contains("Unknown column 'legacy'")),
         "{out}"
     );
+    // The image's release, as the server reports it: `mysql:8.4` gives 8.4.x; a tag such as `latest` names none.
+    let tag = my_image()
+        .rsplit(':')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let release = if tag.starts_with(|c: char| c.is_ascii_digit()) {
+        tag
+    } else {
+        String::new()
+    };
     assert!(
-        format!("{out}{err}").contains("sandbox: mysql 8.4"),
+        format!("{out}{err}").contains(&format!("sandbox: mysql {release}")),
         "{out}{err}"
     );
     let name = fs::read_to_string(&named).unwrap();
@@ -6290,6 +6305,19 @@ fn mysql_a_migration_that_deletes_the_rows_the_old_tests_wrote_is_mg105() {
         "{out}"
     );
     assert!(!out.contains("MG810"), "{out}");
+}
+
+#[test]
+fn mysql_values_a_migration_overwrites_are_mg106() {
+    // No row lost, every value replaced: only the server's digest of each column's values sees it.
+    let (r, _) = my_repo("update users set legacy = 'y';");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("error") && l.contains("MG106") && l.contains("legacy")),
+        "{out}"
+    );
 }
 
 #[test]
@@ -6401,7 +6429,7 @@ fn mysql_a_container_a_dead_run_left_is_removed_by_the_next() {
             &orphan,
             "--label",
             "migate=sandbox",
-            MY_IMAGE,
+            &my_image(),
         ])
         .output()
         .unwrap();
@@ -6425,8 +6453,9 @@ fn mysql_dbmate_gets_a_url_its_driver_reads_and_no_transaction_rule() {
     r.write(
         "migate.toml",
         &format!(
-            "migrator = \"dbmate\"\nbase = \"main\"\n[sandbox]\nengine = \"mysql\"\nimage = \"{MY_IMAGE}\"\n\
+            "migrator = \"dbmate\"\nbase = \"main\"\n[sandbox]\nengine = \"mysql\"\nimage = \"{}\"\n\
              env = {{ MYSQL = \"{{mysql}}\", DBMATE_ARGS = \"{}\" }}\ntest = \"sh old_app.sh\"\n",
+            my_image(),
             args.display()
         ),
     );

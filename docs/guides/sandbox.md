@@ -108,7 +108,7 @@ For MySQL, migate starts a throwaway server in a container, from `mysql:8.4` unl
 the `docker` command (podman, Colima and OrbStack provide one). It pulls the image if it is missing, and removes the
 container when the run ends, is cancelled, passes its time limit, or, for a run killed outright, when the next run
 starts. Every query, migate's own and `{mysql}`, runs through the container's own client, so the machine needs no
-MySQL install. Tested with the official `mysql:8.4` image; a run on a small project takes about ten seconds, most of
+MySQL install. Tested with the official `mysql:8.0`, `mysql:8.4` and `mysql:latest` (26.10) images; a run on a small project takes about ten seconds, most of
 it the server starting.
 
 ```toml

@@ -503,14 +503,14 @@ impl engine::Database for Db<'_> {
             return Ok(BTreeMap::new());
         }
         // Per column, its values' bytes sorted and hashed by the server; bytes, so a case-insensitive collation
-        // cannot order two runs' equal-comparing values differently.
+        // cannot order two runs' equal-comparing values differently. SHA2, not MD5, which MySQL 26 removed.
         let parts: Vec<String> = columns
             .iter()
             .flat_map(|((ns, tbl), cols)| {
                 cols.iter().map(move |c| {
                     format!(
-                        "select json_object('k', {}, 'd', (select md5(coalesce(group_concat(v order by v \
-                         separator 0x1f), '')) from (select cast({col} as binary) as v from {}.{} \
+                        "select json_object('k', {}, 'd', (select sha2(coalesce(group_concat(v order by v \
+                         separator 0x1f), ''), 256) from (select cast({col} as binary) as v from {}.{} \
                          where {col} is not null) x)) as j",
                         literal(&format!("{ns}.{tbl}.{c}")),
                         quoted(ns),
