@@ -137,8 +137,16 @@ impl Server {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
-            if probe.is_ok_and(|s| s.success()) {
-                return Ok(());
+            match probe.map(|s| s.code()) {
+                Ok(Some(0)) => return Ok(()),
+                // docker exec found no `mysql` program to run: no wait makes one appear (MariaDB 11 names it `mariadb`).
+                Ok(Some(126 | 127)) => {
+                    return Err(format!(
+                        "the image {image} has no `mysql` client: migate runs MySQL's own images (`mysql:8.4`); \
+                         MariaDB is not supported yet"
+                    ));
+                }
+                _ => {}
             }
             if docker(&["inspect", "--format", "{{.State.Running}}", &self.name]).as_deref()
                 == Ok("false")

@@ -143,8 +143,8 @@ What the MySQL engine reads and what it does not:
   a role (the role's own are compared, under the role's name).
 - **`target_version`** (`"8.0"`) is compared with the image's version: another version is MG806, naming the image to
   set, and the run exits 3 (could not check). There is no syntax check (MG701); run production's image instead.
-- **Not supported:** `settings` (refused, exit 3), `migate rehearse`, MariaDB, and a MySQL server installed on the
-  machine. MySQL has no publications, so the replication rules (MG213, MG214, MG218) never apply.
+- **Not supported:** `settings` (refused, exit 3), `migate rehearse`, MariaDB (its image has no `mysql` client, so the run stops
+  at once, exit 3), and a MySQL server installed on the machine. MySQL has no publications, so the replication rules (MG213, MG214, MG218) never apply.
 
 The bundled migration tools that run on MySQL keep their command, except dbmate, whose MySQL driver refuses the
 `?sslmode=disable` its PostgreSQL command adds: on MySQL it runs `dbmate --url "{url}" up`. Django's history is read

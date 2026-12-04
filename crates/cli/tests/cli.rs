@@ -6388,6 +6388,31 @@ fn mysql_a_migration_that_deletes_the_rows_the_old_tests_wrote_is_mg105() {
 }
 
 #[test]
+fn mysql_an_image_without_the_mysql_client_is_refused_at_once() {
+    // MariaDB 11's image names its client `mariadb`: the readiness probe can never succeed, so do not wait for it.
+    let (r, _) = my_repo("alter table users add column nickname text;");
+    r.write(
+        "migate.toml",
+        &fs::read_to_string(r.dir.join("migate.toml"))
+            .unwrap()
+            .replace(
+                &format!("image = \"{}\"", my_image()),
+                "image = \"mariadb:11.4\"",
+            ),
+    );
+    r.commit("mariadb");
+    let started = std::time::Instant::now();
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(err.contains("no `mysql` client"), "{err}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(120),
+        "waited {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
 fn mysql_values_a_migration_overwrites_are_mg106() {
     // No row lost, every value replaced: only the server's digest of each column's values sees it.
     let (r, _) = my_repo("update users set legacy = 'y';");
