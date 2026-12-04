@@ -148,9 +148,9 @@ What the MySQL engine reads and what it does not:
 
 The bundled migration tools that run on MySQL keep their command, except dbmate, whose MySQL driver refuses the
 `?sslmode=disable` its PostgreSQL command adds: on MySQL it runs `dbmate --url "{url}" up`. Django's history is read
-with `CONCAT`, as MySQL reads `||` as OR. These were tested end to end with stand-in commands (a script, and a stand-in
-dbmate that refuses `sslmode` as the real driver does); Prisma, Drizzle, Rails, Django and dbmate themselves have not
-been run on MySQL here yet.
+with `CONCAT`, as MySQL reads `||` as OR. dbmate 2.28, Prisma 6, Drizzle Kit 0.31 and Django 5.2
+(through PyMySQL) were run end to end on `mysql:8.4` on Linux: each caught a dropped column the old version reads and
+passed an added one. Rails has not been run on MySQL here yet.
 
 ## Production's engine version
 
