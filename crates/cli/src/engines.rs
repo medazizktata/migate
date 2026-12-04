@@ -9,6 +9,37 @@ use migate_migrators::tools;
 
 use crate::config::{Engine, Sandbox};
 
+/// What each engine does, which the runner and the rules read instead of its name.
+pub fn features(engine: Engine) -> engine::Features {
+    use engine::{Dialect, Features};
+    match engine {
+        Engine::Sqlite => Features {
+            dialect: Dialect::Sqlite,
+            transactional_ddl: true,
+            json_without_equality: false,
+            squawk: false,
+            replans_prepared: false,
+            rehearsal: false,
+        },
+        Engine::Postgres => Features {
+            dialect: Dialect::Postgres,
+            transactional_ddl: true,
+            json_without_equality: true,
+            squawk: true,
+            replans_prepared: true,
+            rehearsal: true,
+        },
+        Engine::Mysql => Features {
+            dialect: Dialect::Mysql,
+            transactional_ddl: false,
+            json_without_equality: false,
+            squawk: false,
+            replans_prepared: false,
+            rehearsal: false,
+        },
+    }
+}
+
 /// The throwaway database for one run, in `dir`: a file for SQLite (`database` is where the project's tool writes
 /// it, when that is not the file migate names), a server for PostgreSQL, started through `spawn`, a container for
 /// MySQL.

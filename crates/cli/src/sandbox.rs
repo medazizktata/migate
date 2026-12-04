@@ -18,13 +18,13 @@ use signal_hook::iterator::Signals;
 
 use migate_core::contract;
 use migate_core::diff::Change;
-use migate_core::engine::{Database, TriggerProbe};
+use migate_core::engine::{Database, Dialect, TriggerProbe};
 use migate_core::measured::Measured;
 use migate_core::schema::{Detail, Kind, Snapshot};
 use migate_core::{Finding, Severity};
 use migate_migrators::Migrator;
 
-use crate::config::{Data, Engine, Rehearsal, Sandbox};
+use crate::config::{Data, Rehearsal, Sandbox};
 use crate::{engines, project};
 use migate_migrators::tools;
 
@@ -68,19 +68,20 @@ pub fn run(
     let dir = tmp.0.join("db");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = cfg.database_name.clone().unwrap_or_default();
-    // Where the migrator records what ran, on this engine.
-    let history = match cfg.engine {
-        Engine::Postgres => migrator
+    let features = engines::features(cfg.engine);
+    // Where the migrator records what ran, in this engine's dialect.
+    let history = match features.dialect {
+        Dialect::Postgres => migrator
             .history
             .postgres
             .as_deref()
             .unwrap_or(&migrator.history.query),
-        Engine::Mysql => migrator
+        Dialect::Mysql => migrator
             .history
             .mysql
             .as_deref()
             .unwrap_or(&migrator.history.query),
-        Engine::Sqlite => &migrator.history.query,
+        Dialect::Sqlite => &migrator.history.query,
     };
     // The migrator's location goes with its own command; a project that replaces the command says where it writes.
     let tool_location = migrator
@@ -137,8 +138,8 @@ pub fn run(
         s
     };
 
-    let tool_command = match (cfg.engine, &migrator.migrate.mysql) {
-        (Engine::Mysql, Some(command)) => command,
+    let tool_command = match (features.dialect, &migrator.migrate.mysql) {
+        (Dialect::Mysql, Some(command)) => command,
         _ => &migrator.migrate.command,
     };
     let command = cfg.migrate.as_deref().unwrap_or(tool_command);
@@ -241,8 +242,8 @@ pub fn run(
             }
         }
     }
-    // Squawk, where installed, on the PostgreSQL migrations this change adds (MG820).
-    if matches!(cfg.engine, Engine::Postgres) {
+    // Squawk, where installed, on the migrations this change adds, for an engine whose SQL it reads (MG820).
+    if features.squawk {
         too_new.extend(crate::linters::squawk(
             &head_dir,
             &added,
@@ -256,11 +257,11 @@ pub fn run(
     }));
     // A COMMIT that ends the transaction the migration tool runs the file in (MG807), or on PostgreSQL a BEGIN no
     // statement ends where the tool runs none (MG808). Not on MySQL, which commits each DDL statement on its own.
-    let postgres = matches!(cfg.engine, Engine::Postgres);
+    let postgres = features.dialect == Dialect::Postgres;
     too_new.extend(
         added
             .iter()
-            .filter(|(p, _)| p.ends_with(".sql") && cfg.engine != Engine::Mysql)
+            .filter(|(p, _)| p.ends_with(".sql") && features.transactional_ddl)
             .filter_map(|(p, text)| match migrator.wrapped(postgres, text) {
                 Some(wrapped) => {
                     migate_core::transaction::committed_early(p, text, wrapped, &migrator.name)
@@ -508,7 +509,7 @@ pub fn run(
                 ));
             }
         }
-        None if cfg.test.is_some() && matches!(cfg.engine, Engine::Postgres) && !recording => {
+        None if cfg.test.is_some() && features.replans_prepared && !recording => {
             findings.push(Finding::new(
                 "MG801",
                 Severity::Note,
@@ -595,6 +596,7 @@ pub fn run(
             table_bytes,
             zone_given,
             foreign_keys_off_for_rebuilds: migrator.foreign_keys_off_for_rebuilds,
+            json_without_equality: features.json_without_equality,
         },
     );
     if changes
@@ -889,7 +891,7 @@ pub fn rehearse(
     root: &Path,
     ran: &BTreeSet<String>,
 ) -> Result<Rehearsed, String> {
-    if cfg.engine != Engine::Postgres {
+    if !engines::features(cfg.engine).rehearsal {
         return Err(
             "a rehearsal runs on PostgreSQL: set engine = \"postgres\" under [sandbox]".into(),
         );
@@ -1069,6 +1071,7 @@ pub fn rehearse(
             table_bytes,
             zone_given,
             foreign_keys_off_for_rebuilds: migrator.foreign_keys_off_for_rebuilds,
+            json_without_equality: engines::features(cfg.engine).json_without_equality,
         },
     );
     if reset {

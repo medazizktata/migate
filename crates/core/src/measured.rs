@@ -43,6 +43,8 @@ pub struct Migration<'a> {
     /// The session's time zone is set (by the settings, or a migration): a timestamp rewrite then depends on it.
     pub zone_given: bool,
     pub foreign_keys_off_for_rebuilds: bool,
+    /// The engine's `json` has no equality operator (engine::Features), so a json column added is a warning (MG220).
+    pub json_without_equality: bool,
 }
 
 /// `findings` (what the caller found first, which the rules below may amend) with what `before` and `after` show,
@@ -71,7 +73,7 @@ pub fn judge<'s>(
         .collect();
     let changes = diff(&before.snapshot, &after.snapshot);
     findings.extend(classify_with(&changes, &filled));
-    if after.snapshot.engine() == "postgres" {
+    if m.json_without_equality {
         crate::diff::json_columns(&mut findings, &changes);
     }
     index::uncovered(&mut findings, &changes, after.snapshot.objects());
@@ -211,6 +213,7 @@ mod tests {
         table_bytes: None,
         zone_given: false,
         foreign_keys_off_for_rebuilds: false,
+        json_without_equality: false,
     };
 
     #[test]

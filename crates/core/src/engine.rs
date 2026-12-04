@@ -22,6 +22,32 @@ pub mod category {
     pub const INCLUDE_INDEX: &str = "index with INCLUDE columns";
 }
 
+/// The SQL an engine speaks. What a migration tool writes per engine (its history query, its migrate command) is
+/// chosen by it, so a flavour that speaks another engine's dialect (MariaDB, MySQL's) needs no branch of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    Sqlite,
+    Postgres,
+    Mysql,
+}
+
+/// What an engine does that the rules depend on: they ask this, never the engine's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Features {
+    pub dialect: Dialect,
+    /// DDL runs inside the transaction a migration tool opens, so a COMMIT in a migration ends it early (MG807). Not
+    /// MySQL, which commits each DDL statement on its own.
+    pub transactional_ddl: bool,
+    /// `json` has no equality operator, so a query comparing whole rows fails once a table has one (MG220).
+    pub json_without_equality: bool,
+    /// Squawk lints this engine's SQL (MG820).
+    pub squawk: bool,
+    /// The statements a running app keeps prepared can be planned again after the migrations (MG814).
+    pub replans_prepared: bool,
+    /// `migate rehearse` runs on a copy of production on this engine.
+    pub rehearsal: bool,
+}
+
 /// One throwaway database for one run. Dropping it removes the database (and stops its server, if it has one).
 pub trait Sandbox {
     /// Placeholders the project's commands may use, by name: `db` for a database file, `url` for a server (and
