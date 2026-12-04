@@ -17,11 +17,15 @@ in [`docs/agent-guide.md`](docs/agent-guide.md); the architecture in
 - The code follows `docs/architecture-decisions/0001-hexagonal-core.md`: a pure core, ports added only when needed.
 - `bash scripts/check.sh` runs the checks of CI's main job, on the same pinned toolchain: rustfmt, clippy (lints and
   type checks, `-D warnings`), rustdoc, tests, the core dependency rule, cargo-deny (advisories, licences, sources),
-  shellcheck, actionlint and typos. It leaves out CI's other two jobs: the minimum Rust version and the PostgreSQL
-  versions. A missing tool fails the run; `MIGATE_ALLOW_MISSING=1` runs what is installed.
-- CI (`.github/workflows/ci.yml`) runs that script, checks the minimum Rust version (1.89) and runs the PostgreSQL
-  tests on 15 to 19 (a pull request: 15, 19 and the image's; `scripts/ci-pg-versions.sh`); its actions are pinned to commit SHAs. It runs on GitHub's runners, and a run that fails there runs
-  again on a self-hosted runner (`docs/ci-runner.md`).
+  shellcheck, actionlint and typos. It leaves out CI's other jobs: the minimum Rust version and the engine versions.
+  A missing tool fails the run; `MIGATE_ALLOW_MISSING=1` runs what is installed.
+- CI (`.github/workflows/ci.yml`) runs that script, checks the minimum Rust version (1.89), and runs one job per
+  engine that tests its versions in turn (`scripts/ci-engine.sh`): PostgreSQL 15 to 19 and MySQL 8.0, 8.4 and latest,
+  on a pull request the oldest and newest of each. The versions are one table (`scripts/ci-versions.sh`); a new engine
+  is one line there and one job. Require only the `ci ok` check: it fails when any job did. The actions are pinned to
+  commit SHAs. It runs on GitHub's runners, and a run that fails there runs again on a self-hosted runner
+  (`docs/ci-runner.md`). `bash scripts/ci-engine.sh postgres push` runs an engine's job locally (`PG_ROOT` names a
+  folder of PostgreSQL versions; nothing is installed off CI).
 - Every rule migate enforces gets a case it must fail and one it must pass, and is shown failing by deliberate sabotage
   before it is trusted. So does every condition and every migration tool the rule's documentation names, end to end:
   an audit in December 2026 found the first held and the second did not.

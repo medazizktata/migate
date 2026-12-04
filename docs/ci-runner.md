@@ -13,8 +13,8 @@ and GitHub keeps it queued for up to a day.
   runners, and they never touch it. The runner is registered to this repository only and runs as a systemd service.
 - **PostgreSQL 15 to 19**, installed once from the PostgreSQL project's apt repository with
   `create_main_cluster = false` in `/etc/postgresql-common/createcluster.conf`: binaries only, so no server starts on a
-  port the other projects use. There the PostgreSQL jobs find the binaries and install nothing; on GitHub's runners they
-  install them each time.
+  port the other projects use. There the postgres job finds the binaries and installs nothing; on GitHub's runners it
+  installs them each time.
 - **Nothing accumulates between jobs.** Every job first runs `.github/actions/runner-prep`: it stops when the shared
   disk has under 10 GB free, and puts temporary files, downloaded tools and cargo's build in the job's temporary
   folder, which the runner empties when the job ends. Cargo prunes its own downloads (unused for three months, since

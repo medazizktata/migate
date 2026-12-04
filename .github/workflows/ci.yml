@@ -50,15 +50,15 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/al.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/al.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP/bin" actionlint
-      # The tests run on the runner image's PostgreSQL, which the PostgreSQL jobs then skip (scripts/ci-pg-versions.sh).
+      # The tests run on the runner image's PostgreSQL, which the postgres job then skips (scripts/ci-versions.sh).
       - name: PostgreSQL for the sandbox tests, from the runner image
         run: |
-          pg=$(bash scripts/ci-pg-versions.sh image)
+          pg=$(bash scripts/ci-versions.sh image)
           if [ -n "$pg" ]; then
             echo "MIGATE_PG_BIN=/usr/lib/postgresql/$pg/bin" >> "$GITHUB_ENV"
             echo "::notice::the runner image ships PostgreSQL $pg; the check job's tests run on it"
           else
-            echo "::notice::the runner image ships no supported PostgreSQL; every version runs in its own job"
+            echo "::notice::the runner image ships no supported PostgreSQL; the postgres job tests every version"
           fi
       - run: bash scripts/check.sh
 
@@ -77,10 +77,11 @@ jobs:
       # `+1.89` beats rust-toolchain.toml; without it this job would silently check with the pinned 1.93.1.
       - run: cargo +1.89 check --workspace --all-targets --locked
 
-  # Which versions get a job of their own: on a pull request the oldest and newest supported, otherwise all of them,
-  # less the runner image's, which the check job already tests. Read on the runner itself, so a new image is followed.
-  versions:
-    name: PostgreSQL versions to test
+  # One job per engine, never per version: each builds the tests once and runs that engine's tests on each of its
+  # versions (scripts/ci-engine.sh). Which versions: the oldest and newest on a pull request, all of them otherwise,
+  # less the one the check job tests (scripts/ci-versions.sh, the one table). A new engine is one more job.
+  engines:
+    name: engines and versions to test
     runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }} # GitHub's, or the fallback's (docs/ci-runner.md)
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
@@ -93,21 +94,21 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          matrix=$(bash scripts/ci-pg-versions.sh matrix "$EVENT")
+          matrix=$(bash scripts/ci-versions.sh engines "$EVENT")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "::notice::PostgreSQL jobs: $matrix (the check job tests the image's: $(bash scripts/ci-pg-versions.sh image))"
+          for e in $(echo "$matrix" | tr -d '[]",' | tr ' ' '\n'); do
+            echo "::notice::$e: $(bash scripts/ci-versions.sh versions "$e" "$EVENT")"
+          done
 
-  postgres:
-    name: PostgreSQL ${{ matrix.pg }}
-    needs: versions
-    if: needs.versions.outputs.matrix != '[]'
+  engine:
+    name: ${{ matrix.engine }} versions
+    needs: engines
+    if: needs.engines.outputs.matrix != '[]'
     runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }} # GitHub's, or the fallback's (docs/ci-runner.md)
     strategy:
       fail-fast: false
       matrix:
-        pg: ${{ fromJSON(needs.versions.outputs.matrix) }}
-    env:
-      PG: ${{ matrix.pg }}
+        engine: ${{ fromJSON(needs.engines.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,14 +118,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.93.1" # keep equal to rust-toolchain.toml
-      # GitHub's runner installs it each time; the self-hosted one has it installed once, binaries only, and its user
-      # has no sudo (docs/ci-runner.md).
-      - name: PostgreSQL ${{ matrix.pg }} from the PostgreSQL project's apt repository
-        run: |
-          [ -x "/usr/lib/postgresql/$PG/bin/postgres" ] && exit 0
-          sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -q "postgresql-$PG"
-      - name: engine and sandbox tests on that server
-        run: MIGATE_PG_BIN="/usr/lib/postgresql/$PG/bin" cargo test -p migate-engine-postgres -p migate --locked
+      - env:
+          ENGINE: ${{ matrix.engine }}
+          EVENT: ${{ github.event_name }}
+        run: bash scripts/ci-engine.sh "$ENGINE" "$EVENT"
+
+  # The one check to require: engine jobs come and go with the table, and a job skipped by `if:` counts as passed.
+  ok:
+    name: ci ok
+    if: always()
+    needs: [check, msrv, engines, engine]
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }} # GitHub's, or the fallback's (docs/ci-runner.md)
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "every job passed or had nothing to test"
