@@ -344,15 +344,19 @@ fn sweep_containers() {
         else {
             continue;
         };
-        let alive = Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !alive {
+        if !alive(pid) {
             remove_container(name);
         }
     }
+}
+
+/// Whether process `pid` exists: only ESRCH says it is gone (another user's process refuses the signal, EPERM), and
+/// no `kill` command is run, so a system without one cannot make a live run look dead.
+fn alive(pid: u32) -> bool {
+    i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|p| rustix::process::test_kill_process(p) != Err(rustix::io::Errno::SRCH))
 }
 
 /// Remove a container and its anonymous data volume (the official image declares one), running or not.

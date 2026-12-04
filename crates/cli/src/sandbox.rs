@@ -1975,12 +1975,7 @@ fn sweep(root: &Path, own: &Path) {
         else {
             continue;
         };
-        let alive = Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if mine && pid != me && !alive {
+        if mine && pid != me && !alive(pid) {
             // A copy whose destroy failed keeps the run's folder, its record, for the next run to try again.
             if !engines::stop_left_behind(&entry.path().join("db")) {
                 continue;
@@ -2004,6 +1999,15 @@ fn sweep(root: &Path, own: &Path) {
             let _ = std::fs::remove_dir_all(dir);
         }
     });
+}
+
+/// Whether process `pid` exists. Only "no such process" (ESRCH) says it is gone: another user's live process refuses
+/// the signal (EPERM), and no `kill` command is run, so a system without one cannot make a live run look dead.
+fn alive(pid: u32) -> bool {
+    i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|p| rustix::process::test_kill_process(p) != Err(rustix::io::Errno::SRCH))
 }
 
 /// A detached worktree at `rev`, removed on drop.

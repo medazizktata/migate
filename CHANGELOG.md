@@ -60,6 +60,10 @@
   a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
+- **A run no longer removes another live run's folder or container:** the cleanup of runs killed outright judged a
+  process dead whenever the `kill` command failed, so on a system without one (slim container images) every
+  concurrent run of the same user lost its folder, and another user's live sandbox container could be removed. It now
+  asks the kernel, and only "no such process" counts as dead.
 - **MySQL 26 (`mysql:latest`) can be checked:** the overwritten-values check (MG106) hashed with `MD5()`, which
   MySQL 26 removed, so every run there was exit 3; it now uses `SHA2()`. The MySQL tests pass on 8.0, 8.4 and 26.10.
 - **Exit code: MG806 on PostgreSQL and MySQL is now exit 3** (it was a warning, exit 0): with `target_version` set,

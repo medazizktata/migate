@@ -1837,6 +1837,47 @@ fn a_run_cleans_up_what_a_killed_run_left_behind() {
 }
 
 #[test]
+fn a_live_runs_folder_is_kept_whatever_the_kill_command_says() {
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    let own_tmp = std::env::temp_dir().join(format!("migate-alive-test-{}", std::process::id()));
+    let _gone = Gone(own_tmp.clone());
+    fs::create_dir_all(own_tmp.join("bin")).unwrap();
+    // A `kill` that always fails stands for one that cannot run: slim images ship only the shell's builtin.
+    let fake = own_tmp.join("bin/kill");
+    fs::write(&fake, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut live = Command::new("sleep").arg("300").spawn().unwrap();
+    // A live run of this user, and pid 1: alive, another user's, so a signal to it is refused (EPERM).
+    let kept: Vec<PathBuf> = [live.id(), 1]
+        .iter()
+        .map(|pid| own_tmp.join("migate").join(format!("run-{pid}-0")))
+        .collect();
+    for dir in &kept {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("planted"), "").unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        own_tmp.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let (code, out, err) = sandbox_check(
+        &r,
+        &[("TMPDIR", &*own_tmp.to_string_lossy()), ("PATH", &path)],
+    );
+    let _ = live.kill();
+    let _ = live.wait();
+    assert_eq!(code, 0, "{out}{err}");
+    for dir in &kept {
+        assert!(
+            dir.join("planted").exists(),
+            "{} was removed",
+            dir.display()
+        );
+    }
+}
+
+#[test]
 fn a_killed_runs_worktree_records_are_pruned_in_its_own_repository() {
     // Two repositories, one temp folder: a run in `a` is killed while its tests run; the next run is in `b`.
     let slow = SANDBOX_TOML.replace("test = \"python3 old_app.py\"", "test = \"sleep 30\"");
