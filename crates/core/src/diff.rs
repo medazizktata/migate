@@ -743,7 +743,9 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
                     format!("type changed from {} to {}", ta.raw, tb.raw),
                 );
             }
-            if a.collation != b.collation {
+            // A type with no collation (an int) gaining or losing one is part of the type change just reported.
+            let came_with_type = !same_type(ta, tb) && (a.collation.is_none() || b.collation.is_none());
+            if a.collation != b.collation && !came_with_type {
                 let name = |c: &Option<String>| c.as_deref().map_or("the default".into(), |c| format!("\"{c}\""));
                 emit(
                     "MG206",
@@ -1234,6 +1236,41 @@ mod tests {
                  changes"
                     .into()
             )]
+        );
+    }
+
+    #[test]
+    fn a_type_that_had_no_collation_gaining_one_is_the_type_change_alone() {
+        // MySQL: an int has no collation, a varchar always names one; the type change already says it all.
+        let b = base_objects;
+        let int = column(
+            "n",
+            2,
+            ty("int", TypeFamily::Integer, None, None, None),
+            true,
+            None,
+        );
+        let mut varchar = column(
+            "n",
+            2,
+            ty("varchar(20)", TypeFamily::Text, Some(20), None, None),
+            true,
+            None,
+        );
+        if let Detail::Column(c) = &mut varchar.detail {
+            c.collation = Some("utf8mb4_0900_ai_ci".into());
+        }
+        let messages = messages_between(with(b(), int.clone()), with(b(), varchar.clone()));
+        assert!(
+            messages.iter().all(|(_, m)| !m.contains("collation")),
+            "{messages:?}"
+        );
+        assert!(!messages.is_empty(), "the type change itself is reported");
+        // Back the other way, the same.
+        let messages = messages_between(with(b(), varchar), with(b(), int));
+        assert!(
+            messages.iter().all(|(_, m)| !m.contains("collation")),
+            "{messages:?}"
         );
     }
 

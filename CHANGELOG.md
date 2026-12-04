@@ -60,6 +60,8 @@
   a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
+- **A number column turned into text no longer also reports a collation change** (MG206): a type with no collation
+  gaining one is part of the type change already reported.
 - **MySQL: adding a `CHECK ... NOT ENFORCED` is no longer MG301** (it was an error, exit 2): MySQL checks no write
   against it. Enforcing it later (`ALTER CHECK ... ENFORCED`) is MG301, as adding an enforced check is.
 - **A password a command prints no longer reaches `migate check`'s output:** a URL in the migrate, seed or test
