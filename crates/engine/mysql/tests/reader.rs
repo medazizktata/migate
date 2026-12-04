@@ -203,14 +203,14 @@ fn every_kind_the_reader_claims_is_read() {
         "{snap:#?}"
     );
 
-    let check = |name: &str| find(&snap, Kind::Check, Some("users"), name).detail.clone();
-    assert!(matches!(
-        check("loose"),
-        Detail::Check {
-            validated: false,
-            ..
-        }
-    ));
+    // NOT ENFORCED: MySQL refuses no write against it, so it is no constraint and not in the snapshot.
+    assert!(
+        !snap
+            .objects()
+            .iter()
+            .any(|o| o.kind() == Kind::Check && o.name == "loose"),
+        "{snap:#?}"
+    );
     assert!(
         snap.objects().iter().any(|o| matches!(
             &o.detail,
