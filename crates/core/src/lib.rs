@@ -13,6 +13,7 @@ pub mod history;
 pub mod index;
 pub mod ledger;
 pub mod lock;
+pub mod measured;
 pub mod order;
 pub mod partition;
 pub mod privilege;

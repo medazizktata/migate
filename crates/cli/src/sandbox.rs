@@ -17,8 +17,9 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
 use migate_core::contract;
-use migate_core::diff::{Change, classify_with, diff};
+use migate_core::diff::Change;
 use migate_core::engine::{Database, TriggerProbe};
+use migate_core::measured::Measured;
 use migate_core::schema::{Detail, Kind, Snapshot};
 use migate_core::{Finding, Severity};
 use migate_migrators::Migrator;
@@ -427,24 +428,17 @@ pub fn run(
     } else {
         None
     };
-    let rows_before = project_keys(db.row_counts()?);
+    let before = measure(db.as_ref(), before, true)?;
+    let rows_before = &before.rows;
     let history_table = history_table(history);
     let no_rows = rows_before
         .iter()
         .all(|(table, n)| *n == 0 || table.rsplit('.').next() == history_table.as_deref());
-    let unmodelled_before = db.unmodelled()?;
-    let privileges_before = db.privileges()?;
-    let behind_before = db.sequences_behind()?;
-    let replication_before = db.replication()?;
-    let storage_before = db.table_storage()?;
-    let values_before = project_keys(db.value_counts()?);
-    let digests_before = db.value_digests()?;
     let schema_before = if unread {
         db.schema_sql()?
     } else {
         BTreeMap::new()
     };
-    let identities_before = db.table_identities()?;
 
     let (wal_before, table_bytes) = (db.wal_position()?, db.table_bytes()?);
     db.watch_locks()?;
@@ -454,7 +448,26 @@ pub fn run(
     let wal_written = wal_before
         .zip(db.wal_position()?)
         .map(|(was, now)| now.saturating_sub(was));
-    let after = without_host_tables(db.snapshot()?);
+    let mut after = measure(db.as_ref(), without_host_tables(db.snapshot()?), true)?;
+    // A table a view now stands in for (renamed behind it, MG101): its rows are what the running app reads through it.
+    for v in after
+        .snapshot
+        .objects()
+        .iter()
+        .filter(|o| o.kind() == Kind::View)
+    {
+        let name = format!("{}.{}", v.namespace, v.name);
+        if rows_before.contains_key(&name) && !after.rows.contains_key(&name) {
+            let q = if cfg.engine == Engine::Mysql {
+                '`'
+            } else {
+                '"'
+            };
+            let quoted = |s: &str| format!("{q}{}{q}", s.replace(q, &format!("{q}{q}")));
+            let sql = format!("select 1 from {}.{}", quoted(&v.namespace), quoted(&v.name));
+            after.rows.insert(name, db.count_rows(&sql)? as u64);
+        }
+    }
     // Read now: migate's own calibration writes to the file later, which would record migate's version instead.
     let newer_writer = db.newer_writer();
     let target_gap = match &cfg.target_version {
@@ -527,17 +540,7 @@ pub fn run(
                 .to_string(),
         ));
     }
-    findings.extend(migate_core::lock::unguarded(&locks));
-    findings.extend(migate_core::lock::index_builds(&locks));
-    findings.extend(migate_core::wal::heavy(wal_written, table_bytes));
-    findings.extend(migate_core::emptied::replaced_all(&added, &before));
-    findings.extend(migate_core::rebuild::cascaded(
-        &identities_before,
-        &db.table_identities()?,
-        &before,
-        &after,
-        migrator.foreign_keys_off_for_rebuilds,
-    ));
+    findings.extend(migate_core::emptied::replaced_all(&added, &before.snapshot));
     // The definitions the head migrations added or changed, as the engine stores them: what a migration that is not
     // a SQL file wrote, whatever language built it.
     if let (true, Some(target)) = (unread, &cfg.target_version) {
@@ -577,23 +580,31 @@ pub fn run(
             format!(
                 "the migrations fail on a database at {base}; any schema change they made before failing is a finding \
                  of its own.{}\n{}",
-                held_rows(&rows_before),
+                held_rows(rows_before),
                 tail(&out)
             ),
         ));
     }
-    let values_after = project_keys(db.value_counts()?);
-    let filled = values_after
-        .iter()
-        .filter(|(_, n)| **n > 0)
-        .map(|(k, _)| k.clone())
-        .collect();
-    let changes = diff(&before, &after);
-    findings.extend(classify_with(&changes, &filled));
-    if matches!(cfg.engine, Engine::Postgres) {
-        migate_core::diff::json_columns(&mut findings, &changes);
-    }
-    migate_core::index::uncovered(&mut findings, &changes, after.objects());
+    let zone_given = cfg
+        .settings
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("timezone"))
+        || added
+            .iter()
+            .any(|(p, sql)| p.ends_with(".sql") && migate_core::emptied::sets_time_zone(sql));
+    let (mut findings, changes) = migate_core::measured::judge(
+        findings,
+        &before,
+        &after,
+        &migate_core::measured::Migration {
+            added: &added,
+            locks: &locks,
+            wal_written,
+            table_bytes,
+            zone_given,
+            foreign_keys_off_for_rebuilds: migrator.foreign_keys_off_for_rebuilds,
+        },
+    );
     if changes
         .iter()
         .any(|c| matches!(c, Change::Dropped(o) if o.kind() == Kind::Index))
@@ -612,7 +623,7 @@ pub fn run(
             _ => None,
         })
         .filter(|o| {
-            after.objects().iter().any(|t| {
+            after.snapshot.objects().iter().any(|t| {
                 t.kind() == Kind::Table
                     && t.namespace == o.namespace
                     && Some(t.name.as_str()) == o.parent.as_deref()
@@ -681,128 +692,6 @@ pub fn run(
         }
     }
     judge_triggers(&mut findings, &changes, db.as_ref());
-    let columns_after = after
-        .objects()
-        .iter()
-        .filter(|o| o.kind() == Kind::Column)
-        .map(|o| {
-            format!(
-                "{}.{}.{}",
-                o.namespace,
-                o.parent.as_deref().unwrap_or_default(),
-                o.name
-            )
-        })
-        .collect();
-    findings.extend(migate_core::privilege::lost(
-        &privileges_before,
-        &db.privileges()?,
-        &columns_after,
-    ));
-    findings.extend(migate_core::sequence::behind(
-        &behind_before,
-        &db.sequences_behind()?,
-    ));
-    findings.extend(migate_core::replication::changed(
-        &replication_before,
-        &db.replication()?,
-    ));
-    let unmodelled_after = db.unmodelled()?;
-    findings.extend(migate_core::unmodelled::changed(
-        &unmodelled_before,
-        &unmodelled_after,
-    ));
-    migate_core::partition::judge(
-        &mut findings,
-        &unmodelled_before,
-        &unmodelled_after,
-        &before,
-    );
-    let mut rows_after = project_keys(db.row_counts()?);
-    // A table a view now stands in for (renamed behind it, MG101): its rows are what the running app reads through it.
-    for v in after.objects().iter().filter(|o| o.kind() == Kind::View) {
-        let name = format!("{}.{}", v.namespace, v.name);
-        if rows_before.contains_key(&name) && !rows_after.contains_key(&name) {
-            let q = if cfg.engine == Engine::Mysql {
-                '`'
-            } else {
-                '"'
-            };
-            let quoted = |s: &str| format!("{q}{}{q}", s.replace(q, &format!("{q}{q}")));
-            let sql = format!("select 1 from {}.{}", quoted(&v.namespace), quoted(&v.name));
-            rows_after.insert(name, db.count_rows(&sql)? as u64);
-        }
-    }
-    findings.extend(migate_core::rows::lost(
-        &rows_before,
-        &rows_after,
-        &values_before,
-        &values_after,
-    ));
-    // Values overwritten in place, in the columns that kept their type (a new type's text differs by itself) and are
-    // not generated (their values follow their expression, MG208's subject, not data the running app wrote).
-    let generated = after.objects().iter().filter_map(|o| match &o.detail {
-        Detail::Column(c) if c.generated.is_some() => Some(format!(
-            "{}.{}.{}",
-            o.namespace,
-            o.parent.as_deref().unwrap_or_default(),
-            o.name
-        )),
-        _ => None,
-    });
-    let retyped: BTreeSet<String> = changes
-        .iter()
-        .filter_map(|c| match c {
-            Change::Changed { base, head } => match (&base.detail, &head.detail) {
-                (Detail::Column(a), Detail::Column(b)) if a.data_type != b.data_type => {
-                    Some(format!(
-                        "{}.{}.{}",
-                        head.namespace,
-                        head.parent.as_deref().unwrap_or_default(),
-                        head.name
-                    ))
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-        .chain(generated)
-        .collect();
-    let digests_after: BTreeMap<String, String> = db
-        .value_digests()?
-        .into_iter()
-        .filter(|(k, _)| values_after.contains_key(k))
-        .collect();
-    findings.extend(migate_core::rows::overwritten(
-        &rows_before,
-        &rows_after,
-        &values_before,
-        &values_after,
-        &digests_before,
-        &digests_after,
-        &retyped,
-    ));
-
-    let zone_given = cfg
-        .settings
-        .keys()
-        .any(|k| k.eq_ignore_ascii_case("timezone"))
-        || added
-            .iter()
-            .any(|(p, sql)| p.ends_with(".sql") && migate_core::emptied::sets_time_zone(sql));
-    migate_core::rewrite::judge(
-        &mut findings,
-        &storage_before,
-        &db.table_storage()?,
-        &before,
-        &after,
-        zone_given,
-        &added
-            .iter()
-            .filter(|(p, _)| p.ends_with(".sql"))
-            .flat_map(|(_, sql)| migate_core::emptied::dropped_by_name(sql))
-            .collect::<Vec<_>>(),
-    );
     // Why the tests' pass proves nothing, when it does not; the schema findings stand either way.
     let mut untested: Option<String> = None;
     match (&cfg.test, migrated) {
@@ -911,8 +800,11 @@ pub fn run(
     let findings = finish(findings, &added, &marked_files, markers, bad_markers);
     let engine = format!(
         "{} {}",
-        before.engine(),
-        before.engine_version().unwrap_or("(version unknown)")
+        before.snapshot.engine(),
+        before
+            .snapshot
+            .engine_version()
+            .unwrap_or("(version unknown)")
     );
     let untested = untested.map(|why| {
         format!("MG813 old-version-run-invalid: {why}. The schema findings stand; the tests judged nothing")
@@ -1093,12 +985,7 @@ pub fn rehearse(
     if reset {
         db.set_aside()?;
     }
-    let before = without_host_tables(db.snapshot()?);
-    let rows_before = project_keys(db.row_counts()?);
-    let values_before = project_keys(db.value_counts()?);
-    let identities_before = db.table_identities()?;
-    let privileges_before = db.privileges()?;
-    let storage_before = db.table_storage()?;
+    let before = measure(db.as_ref(), without_host_tables(db.snapshot()?), false)?;
     let (wal_before, table_bytes) = (db.wal_position()?, db.table_bytes()?);
     db.watch_locks()?;
     eprintln!("migate: migrating the copy to HEAD");
@@ -1109,18 +996,8 @@ pub fn rehearse(
     let wal_written = wal_before
         .zip(db.wal_position()?)
         .map(|(was, now)| now.saturating_sub(was));
-    let after = without_host_tables(db.snapshot()?);
+    let after = measure(db.as_ref(), without_host_tables(db.snapshot()?), false)?;
     let mut findings = Vec::new();
-    findings.extend(migate_core::lock::unguarded(&locks));
-    findings.extend(migate_core::lock::index_builds(&locks));
-    findings.extend(migate_core::wal::heavy(wal_written, table_bytes));
-    findings.extend(migate_core::rebuild::cascaded(
-        &identities_before,
-        &db.table_identities()?,
-        &before,
-        &after,
-        migrator.foreign_keys_off_for_rebuilds,
-    ));
     if !out.status.success() {
         findings.push(Finding::new(
             "MG803",
@@ -1128,69 +1005,38 @@ pub fn rehearse(
             "head migrations",
             format!(
                 "the migrations fail on the copy of production, so they would fail at deploy.{}\n{}",
-                held_rows(&rows_before),
+                held_rows(&before.rows),
                 tail(&out)
             ),
         ));
     }
-    let values_after = project_keys(db.value_counts()?);
-    let filled = values_after
-        .iter()
-        .filter(|(_, n)| **n > 0)
-        .map(|(k, _)| k.clone())
-        .collect();
-    let changes = diff(&before, &after);
-    findings.extend(classify_with(&changes, &filled));
-    migate_core::diff::json_columns(&mut findings, &changes);
-    migate_core::index::uncovered(&mut findings, &changes, after.objects());
-    let columns_after = after
-        .objects()
-        .iter()
-        .filter(|o| o.kind() == Kind::Column)
-        .map(|o| {
-            format!(
-                "{}.{}.{}",
-                o.namespace,
-                o.parent.as_deref().unwrap_or_default(),
-                o.name
-            )
-        })
-        .collect();
-    findings.extend(migate_core::privilege::lost(
-        &privileges_before,
-        &db.privileges()?,
-        &columns_after,
-    ));
-    findings.extend(migate_core::rows::lost(
-        &rows_before,
-        &project_keys(db.row_counts()?),
-        &values_before,
-        &values_after,
-    ));
     let zone_given = cfg
         .settings
         .keys()
         .any(|k| k.eq_ignore_ascii_case("timezone"));
-    migate_core::rewrite::judge(
-        &mut findings,
-        &storage_before,
-        &db.table_storage()?,
+    let (findings, _) = migate_core::measured::judge(
+        findings,
         &before,
         &after,
-        zone_given,
-        &pending
-            .iter()
-            .filter(|(p, _)| p.ends_with(".sql"))
-            .flat_map(|(_, sql)| migate_core::emptied::dropped_by_name(sql))
-            .collect::<Vec<_>>(),
+        &migate_core::measured::Migration {
+            added: &pending,
+            locks: &locks,
+            wal_written,
+            table_bytes,
+            zone_given,
+            foreign_keys_off_for_rebuilds: migrator.foreign_keys_off_for_rebuilds,
+        },
     );
     if reset {
         db.put_back()?;
     }
     let engine = format!(
         "{} {} (a copy of production)",
-        before.engine(),
-        before.engine_version().unwrap_or("(version unknown)")
+        before.snapshot.engine(),
+        before
+            .snapshot
+            .engine_version()
+            .unwrap_or("(version unknown)")
     );
     let findings = finish(findings, &pending, &marked_files, markers, bad_markers);
     drop(db);
@@ -1264,6 +1110,23 @@ fn command_env(
 }
 
 /// Whether the database could be set aside for a test run; when not, the next run meets the rows this one left.
+/// What the core's judge compares, read from the database as it is now around `snapshot`. `full`: also what only a
+/// check reads (value digests, sequences, replication, objects the model does not cover); a rehearsal does not.
+fn measure(db: &dyn Database, snapshot: Snapshot, full: bool) -> Result<Measured, String> {
+    Ok(Measured {
+        rows: project_keys(db.row_counts()?),
+        values: project_keys(db.value_counts()?),
+        identities: db.table_identities()?,
+        privileges: db.privileges()?,
+        storage: db.table_storage()?,
+        digests: full.then(|| db.value_digests()).transpose()?,
+        sequences_behind: full.then(|| db.sequences_behind()).transpose()?,
+        replication: full.then(|| db.replication()).transpose()?,
+        unmodelled: full.then(|| db.unmodelled()).transpose()?,
+        snapshot,
+    })
+}
+
 fn set_aside(db: &dyn migate_core::engine::Database) -> bool {
     db.set_aside()
         .map_err(|e| {
