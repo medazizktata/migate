@@ -6388,6 +6388,29 @@ fn mysql_a_migration_that_deletes_the_rows_the_old_tests_wrote_is_mg105() {
 }
 
 #[test]
+fn mysql_a_revoked_grant_is_judged_and_the_tests_still_run() {
+    // Grants belong to the server, not the database: the seeded copy put back must get them back too, or the REVOKE
+    // replayed on it fails ("there is no such grant") and the run says it could not check.
+    let (r, _) = my_repo_from(
+        "create table users (id int auto_increment primary key, email varchar(200) not null, legacy text);\n\
+         create user 'app'@'%' identified by 'app-not-secret';\n\
+         grant select, insert on migate.users to 'app'@'%';",
+        "revoke insert on migate.users from 'app'@'%';",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("error") && l.contains("MG211") && l.contains("INSERT")),
+        "{out}"
+    );
+    assert!(
+        !format!("{out}{err}").contains("could not check"),
+        "{out}{err}"
+    );
+}
+
+#[test]
 fn mysql_a_check_not_enforced_constrains_nothing_until_it_is_enforced() {
     // NOT ENFORCED: MySQL checks no write against it, so adding one cannot break the running version.
     let (r, _) =

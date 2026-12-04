@@ -60,8 +60,9 @@ pub struct Server {
     name: String,
     /// The project's commands' connection (`{url}`), as root.
     url: String,
-    /// The accounts the server had when [`engine::Database::set_aside`] copied the databases.
-    accounts: RefCell<Option<BTreeSet<String>>>,
+    /// The accounts the server had when [`engine::Database::set_aside`] copied the databases, and the statements that
+    /// rebuild the project's own as they were.
+    accounts: RefCell<Option<(BTreeSet<String>, Vec<String>)>>,
 }
 
 impl Server {
@@ -807,12 +808,32 @@ impl engine::Database for Db<'_> {
         ];
         args.extend(databases);
         docker(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
-        *self.0.accounts.borrow_mut() = Some(self.0.account_names()?);
+        let accounts = self.0.account_names()?;
+        // Grants belong to the server, so neither the dump nor dropping the databases undoes a migration's GRANT,
+        // REVOKE or DROP USER: keep what rebuilds each account (the password hash in hex, so it reads back as written).
+        let mut rebuild = Vec::new();
+        for account in accounts
+            .iter()
+            .filter(|a| !SERVER_ACCOUNTS.contains(&a.as_str()))
+        {
+            let create = self.0.mysql(&format!(
+                "set print_identified_with_as_hex = on; show create user {account};"
+            ))?;
+            let grants = self.0.mysql(&format!("show grants for {account};"))?;
+            rebuild.push(format!("drop user if exists {account};"));
+            rebuild.extend(
+                create
+                    .lines()
+                    .chain(grants.lines())
+                    .map(|l| format!("{l};")),
+            );
+        }
+        *self.0.accounts.borrow_mut() = Some((accounts, rebuild));
         Ok(())
     }
 
     fn put_back(&self) -> Result<(), String> {
-        let Some(accounts) = self.0.accounts.borrow().clone() else {
+        let Some((accounts, rebuild)) = self.0.accounts.borrow().clone() else {
             return Err("nothing was set aside".into());
         };
         // Accounts belong to the server, not a database, so the dump brings none back: drop those made since it was
@@ -836,10 +857,23 @@ impl engine::Database for Db<'_> {
             "sh",
             "-c",
             &format!("mysql {DEFAULTS} < {ASIDE}"),
-        ])
-        .map(drop)
+        ])?;
+        // After the dump: a grant on a table needs the table.
+        if !rebuild.is_empty() {
+            self.0.mysql(&rebuild.concat())?;
+        }
+        Ok(())
     }
 }
+
+/// The accounts the server runs itself, and root, which the sandbox's commands connect as: never rebuilt.
+const SERVER_ACCOUNTS: [&str; 5] = [
+    "'root'@'%'",
+    "'root'@'localhost'",
+    "'mysql.sys'@'localhost'",
+    "'mysql.session'@'localhost'",
+    "'mysql.infoschema'@'localhost'",
+];
 
 /// A SQL string literal (MySQL reads a backslash in one as an escape).
 fn literal(text: &str) -> String {
