@@ -546,6 +546,22 @@ impl engine::Database for Db<'_> {
         None
     }
 
+    fn not_checked(&self) -> Vec<migate_core::Finding> {
+        vec![migate_core::Finding::new(
+            "MG801",
+            migate_core::Severity::Note,
+            "MySQL sandbox",
+            "not checked on MySQL: lock waits and index builds that block writes (MG411, MG414), table rewrites \
+             (MG412; MG206 and MG208 stay warnings), the binary log the migrations write (MG413), statements a \
+             running app keeps prepared (MG814), and a migration ending its tool's transaction (MG807, MG808): MySQL \
+             commits each DDL statement on its own, so a migration that fails partway stays partly applied",
+        )]
+    }
+
+    fn quote(&self, ident: &str) -> String {
+        quoted(ident)
+    }
+
     fn target_gap(&self, target: &str) -> Result<Option<migate_core::Finding>, String> {
         let (major, minor) = release(target)?;
         let running = self.0.version()?;

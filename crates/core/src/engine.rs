@@ -116,6 +116,14 @@ pub trait Database {
     /// unchecked. Read right after the migrations, as [`Database::newer_writer`] is. A warning means nothing
     /// version-specific was checked, and the run cannot pass (exit 3); a note, that part was (SQLite's MG701 list).
     fn target_gap(&self, target: &str) -> Result<Option<Finding>, String>;
+    /// What this engine never checks, whatever the migrations change: notes (MG801) on every run.
+    fn not_checked(&self) -> Vec<Finding> {
+        Vec::new()
+    }
+    /// `ident` as a quoted identifier in this engine's SQL.
+    fn quote(&self, ident: &str) -> String {
+        format!("\"{}\"", ident.replace('"', "\"\""))
+    }
     /// Whether `trigger` on `table` would refuse any row the table holds if it were written again. Never writes to the
     /// database itself.
     fn probe_trigger(&self, table: &str, trigger: &str) -> Result<TriggerProbe, String>;

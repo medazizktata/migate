@@ -458,13 +458,11 @@ pub fn run(
     {
         let name = format!("{}.{}", v.namespace, v.name);
         if rows_before.contains_key(&name) && !after.rows.contains_key(&name) {
-            let q = if cfg.engine == Engine::Mysql {
-                '`'
-            } else {
-                '"'
-            };
-            let quoted = |s: &str| format!("{q}{}{q}", s.replace(q, &format!("{q}{q}")));
-            let sql = format!("select 1 from {}.{}", quoted(&v.namespace), quoted(&v.name));
+            let sql = format!(
+                "select 1 from {}.{}",
+                db.quote(&v.namespace),
+                db.quote(&v.name)
+            );
             after.rows.insert(name, db.count_rows(&sql)? as u64);
         }
     }
@@ -528,18 +526,7 @@ pub fn run(
                 .to_string(),
         ));
     }
-    if cfg.engine == Engine::Mysql {
-        findings.push(Finding::new(
-            "MG801",
-            Severity::Note,
-            "MySQL sandbox",
-            "not checked on MySQL: lock waits and index builds that block writes (MG411, MG414), table rewrites \
-             (MG412; MG206 and MG208 stay warnings), the binary log the migrations write (MG413), statements a \
-             running app keeps prepared (MG814), and a migration ending its tool's transaction (MG807, MG808): MySQL \
-             commits each DDL statement on its own, so a migration that fails partway stays partly applied"
-                .to_string(),
-        ));
-    }
+    findings.extend(db.not_checked());
     findings.extend(migate_core::emptied::replaced_all(&added, &before.snapshot));
     // The definitions the head migrations added or changed, as the engine stores them: what a migration that is not
     // a SQL file wrote, whatever language built it.
