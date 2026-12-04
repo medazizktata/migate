@@ -6528,8 +6528,9 @@ fn mysql_a_container_goes_on_an_interrupt_the_time_limit_or_a_kill() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        // MySQL starts slower than PostgreSQL, and a busy daemon has held a container in Created for a minute.
-        for _ in 0..2400 {
+        // MySQL starts slower than PostgreSQL, a busy daemon has held a container in Created for a minute, and eleven
+        // MySQL tests at once on a Linux laptop took over two minutes to start one.
+        for _ in 0..4800 {
             if started.exists() {
                 break;
             }
