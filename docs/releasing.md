@@ -55,8 +55,10 @@ The first release, `0.1.0`, met them and was published on 2026-11-25, with a Lin
    The pre-push hook checks the commits; the tag starts `release.yml`, which runs the full suite, builds
    `migate-v0.2.0-<target>.tar.gz` with its `.sha256` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
    `aarch64-apple-darwin` and `x86_64-apple-darwin`, and publishes the GitHub release with the changelog section as
-   its notes. The release job alone can write to the repository, and it runs no build. Publishing the release starts
-   `action.yml`, which runs the GitHub Action on a sample repository on Linux x86_64 and arm64 and on macOS.
+   its notes. The release job alone can write to the repository, and it runs no build. Then run `action.yml` by
+   hand with the tag (`gh workflow run action.yml -f version=v0.2.0`): it runs the GitHub Action on a sample
+   repository on Linux x86_64 and arm64 and on macOS. A release the workflow's own token publishes starts no other
+   workflow, so its `release` trigger fires only for one published by a person.
 5. Update Homebrew: in a clone of the tap, `medazizktata/homebrew-migate`, write the formula from the release's own
    checksums and push it (by hand until the release job gets a token for the tap):
 
