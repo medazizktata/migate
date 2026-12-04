@@ -70,6 +70,9 @@
 - **A password a command prints no longer reaches `migate check`'s output:** a URL in the migrate, seed or test
   command's output (MG803, MG810, the reason a run could not check, the retry lines) is shown as `scheme://***@host`
   in text, JSON and SARIF, as `migate release` already did. Only URLs are recognised.
+- **Stopping a run needs no `kill` command:** an interrupt or a time limit stopped the run's commands and servers
+  through `kill`, which slim images lack, so a setup or test command could outlive the run. Signals now go through the
+  kernel.
 - **A run no longer removes another live run's folder or container:** the cleanup of runs killed outright judged a
   process dead whenever the `kill` command failed, so on a system without one (slim container images) every
   concurrent run of the same user lost its folder, and another user's live sandbox container could be removed. It now

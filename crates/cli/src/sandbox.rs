@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::Duration;
 
+use rustix::process::Signal;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 
@@ -1884,11 +1885,10 @@ pub fn on_abort(report: impl Fn(&str) + Send + Sync + 'static) {
 /// (`setsid()` in PostgreSQL's miscinit.c). SIGQUIT, the immediate shutdown, if it is still running after 30 seconds,
 /// and SIGKILL only after that: a killed server leaves its shared memory segment behind.
 fn stop_server(pid: u32) {
-    let send = |sig: &str| {
-        let _ = Command::new("kill")
-            .args([sig, &pid.to_string()])
-            .stderr(Stdio::null())
-            .status();
+    let send = |sig: Signal| {
+        if let Some(p) = process_id(pid) {
+            let _ = rustix::process::kill_process(p, sig);
+        }
     };
     // An exited child stays a zombie until reaped, and a zombie still answers `kill -0`: read its state instead.
     let running = || {
@@ -1901,8 +1901,8 @@ fn stop_server(pid: u32) {
                 !state.is_empty() && !state.starts_with('Z')
             })
     };
-    for (signal, tenths) in [("-INT", 300), ("-QUIT", 100)] {
-        send(signal);
+    for (sig, tenths) in [(Signal::INT, 300), (Signal::QUIT, 100)] {
+        send(sig);
         for _ in 0..tenths {
             if !running() {
                 return;
@@ -1910,27 +1910,23 @@ fn stop_server(pid: u32) {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    send("-KILL");
+    send(Signal::KILL);
 }
 
-/// SIGTERM to a process group, then SIGKILL if it is still there after two seconds. The `--` matters: procps-ng's kill
-/// (Linux) reads `kill -TERM -123` as no process at all, exits 0 and signals nothing; BSD's accepts both forms.
+/// SIGTERM to a process group, then SIGKILL if it is still there after two seconds. Through the kernel, so a system
+/// without a `kill` command still stops a run's commands.
 fn stop_group(group: u32) {
-    let signal = |sig: &str| {
-        Command::new("kill")
-            .args([sig, "--", &format!("-{group}")])
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+    let Some(g) = process_id(group) else {
+        return;
     };
-    signal("-TERM");
+    let _ = rustix::process::kill_process_group(g, Signal::TERM);
     for _ in 0..20 {
-        if !signal("-0") {
+        if rustix::process::test_kill_process_group(g).is_err() {
             return;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    signal("-KILL");
+    let _ = rustix::process::kill_process_group(g, Signal::KILL);
 }
 
 fn remove_worktree(root: &Path, dir: &Path) {
@@ -2003,10 +1999,14 @@ fn sweep(root: &Path, own: &Path) {
 /// Whether process `pid` exists. Only "no such process" (ESRCH) says it is gone: another user's live process refuses
 /// the signal (EPERM), and no `kill` command is run, so a system without one cannot make a live run look dead.
 fn alive(pid: u32) -> bool {
+    process_id(pid)
+        .is_some_and(|p| rustix::process::test_kill_process(p) != Err(rustix::io::Errno::SRCH))
+}
+
+fn process_id(pid: u32) -> Option<rustix::process::Pid> {
     i32::try_from(pid)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
-        .is_some_and(|p| rustix::process::test_kill_process(p) != Err(rustix::io::Errno::SRCH))
 }
 
 /// A detached worktree at `rev`, removed on drop.

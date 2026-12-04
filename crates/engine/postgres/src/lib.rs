@@ -5,6 +5,7 @@
 //! an interrupted run can stop it). The reader talks to it through `psql`, which ships with those programs, asking for
 //! JSON: one catalog query per object kind (`docs/research/architecture.md` section 4).
 
+use rustix::process::Signal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -470,12 +471,8 @@ impl Drop for Server {
         }
         // SIGINT is Postgres's fast shutdown, SIGQUIT its immediate one, which still frees the server's shared memory
         // segment; SIGKILL does not, and a few dozen such segments stop every PostgreSQL on macOS from starting.
-        let pid = child.id().to_string();
-        for (signal, seconds) in [("-INT", 10), ("-QUIT", 10)] {
-            let _ = Command::new("kill")
-                .stderr(Stdio::null())
-                .args([signal, &pid])
-                .status();
+        for (sig, seconds) in [(Signal::INT, 10), (Signal::QUIT, 10)] {
+            signal(child.id(), sig);
             let deadline = Instant::now() + Duration::from_secs(seconds);
             while Instant::now() < deadline {
                 if matches!(child.try_wait(), Ok(Some(_))) {
@@ -514,6 +511,16 @@ fn sweep_containers() {
         if !alive(pid) {
             remove_container(name);
         }
+    }
+}
+
+/// `sig` to process `pid`, through the kernel: no `kill` command, which slim images lack. A process gone is no error.
+fn signal(pid: u32, sig: Signal) {
+    if let Some(p) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(p, sig);
     }
 }
 
@@ -595,11 +602,8 @@ pub fn stop_left_server(dir: &Path) -> bool {
         return true;
     }
     // Fast shutdown, then immediate, then SIGKILL, as `Server`'s drop does.
-    for (signal, seconds) in [("-INT", 10), ("-QUIT", 10)] {
-        let _ = Command::new("kill")
-            .stderr(Stdio::null())
-            .args([signal, &pid])
-            .status();
+    for (sig, seconds) in [(Signal::INT, 10), (Signal::QUIT, 10)] {
+        signal(number, sig);
         let deadline = Instant::now() + Duration::from_secs(seconds);
         while Instant::now() < deadline {
             if !alive(number) {
@@ -608,10 +612,7 @@ pub fn stop_left_server(dir: &Path) -> bool {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    let _ = Command::new("kill")
-        .stderr(Stdio::null())
-        .args(["-KILL", &pid])
-        .status();
+    signal(number, Signal::KILL);
     true
 }
 

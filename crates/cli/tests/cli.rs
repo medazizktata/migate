@@ -1789,6 +1789,37 @@ fn a_run_past_its_time_limit_stops_its_command_and_removes_everything() {
 }
 
 #[test]
+fn a_run_stops_its_command_without_a_kill_command() {
+    // Slim images ship only the shell's builtin kill: a failing `kill` first on PATH stands for that.
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    let late = r.dir.join("late");
+    r.write(
+        "migate.toml",
+        &SANDBOX_TOML.replace(
+            "test = ",
+            &format!(
+                "timeout = \"2s\"\nsetup = \"sleep 6 && touch {}\"\ntest = ",
+                late.display()
+            ),
+        ),
+    );
+    r.commit("slow setup");
+    let bin = r.dir.join("no-kill");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(bin.join("kill"), "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(
+        bin.join("kill"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let (code, out, err) = sandbox_check(&r, &[("PATH", &path)]);
+    assert_eq!(code, 3, "{out}{err}");
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert!(!late.exists(), "the setup command outlived the time limit");
+}
+
+#[test]
 fn a_time_limit_that_is_not_a_duration_is_refused() {
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
     r.write(
