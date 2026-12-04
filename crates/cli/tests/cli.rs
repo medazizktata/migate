@@ -6483,7 +6483,8 @@ fn mysql_a_container_goes_on_an_interrupt_the_time_limit_or_a_kill() {
         fs::create_dir_all(&own_tmp).unwrap();
         let started = r.dir.join("started");
         let limit = if how == "time limit" {
-            "timeout = \"40s\"\n"
+            // Past the server start (35 s alone on a Linux laptop, more with other tests running), within the sleep.
+            "timeout = \"120s\"\n"
         } else {
             ""
         };
@@ -6491,7 +6492,7 @@ fn mysql_a_container_goes_on_an_interrupt_the_time_limit_or_a_kill() {
             "slow.toml",
             &my_toml(&named, limit).replace(
                 "test = \"sh old_app.sh\"",
-                &format!("test = \"touch {} && sleep 90\"", started.display()),
+                &format!("test = \"touch {} && sleep 600\"", started.display()),
             ),
         );
         let mut child = Command::new(env!("CARGO_BIN_EXE_migate"))

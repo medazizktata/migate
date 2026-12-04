@@ -108,8 +108,9 @@ For MySQL, migate starts a throwaway server in a container, from `mysql:8.4` unl
 the `docker` command (podman, Colima and OrbStack provide one). It pulls the image if it is missing, and removes the
 container when the run ends, is cancelled, passes its time limit, or, for a run killed outright, when the next run
 starts. Every query, migate's own and `{mysql}`, runs through the container's own client, so the machine needs no
-MySQL install. Tested with the official `mysql:8.0`, `mysql:8.4` and `mysql:latest` (26.10) images; a run on a small project takes about ten seconds, most of
-it the server starting.
+MySQL install. Tested with the official `mysql:8.0`, `mysql:8.4` and `mysql:latest` (26.10) images. A run on a
+small project takes about ten seconds on an Apple-silicon Mac and 45 to 60 seconds on a Linux laptop, most of it the
+server starting, and longer with several runs at once.
 
 ```toml
 [sandbox]
@@ -127,9 +128,10 @@ What the MySQL engine reads and what it does not:
 
 - **Read:** every database the migrations make, from `information_schema`: tables, columns (types in families, sizes,
   defaults with `ON UPDATE`, generated columns, `AUTO_INCREMENT`, collations), primary keys, unique keys, indexes (a
-  prefix such as `email(10)` or a functional part is an expression), checks (a `NOT ENFORCED` one refuses no write, so it counts from when it is enforced),
-  foreign keys, views, triggers and routines. An `ENUM` or `SET` column's values are an enum named after the column
-  (`migate.users.status`), so a removed value is MG601 and an added one MG605, beside MG206 for the column's type.
+  prefix such as `email(10)` or a functional part is an expression), checks (a `NOT ENFORCED` one refuses no write,
+  so it counts from when it is enforced), foreign keys, views, triggers and routines. An `ENUM` or `SET` column's
+  values are an enum named after the column (`migate.users.status`), so a removed value is MG601 and an added one
+  MG605, beside MG206 for the column's type.
 - **Reported as not checked (MG801) when the migrations change them:** events, an invisible index, a table on another
   engine than InnoDB or with options (partitioning, a row format), its partitions, a database's character set, and
   `ON UPDATE` on a column without a default.
@@ -143,14 +145,15 @@ What the MySQL engine reads and what it does not:
   a role (the role's own are compared, under the role's name).
 - **`target_version`** (`"8.0"`) is compared with the image's version: another version is MG806, naming the image to
   set, and the run exits 3 (could not check). There is no syntax check (MG701); run production's image instead.
-- **Not supported:** `settings` (refused, exit 3), `migate rehearse`, MariaDB (its image has no `mysql` client, so the run stops
-  at once, exit 3), and a MySQL server installed on the machine. MySQL has no publications, so the replication rules (MG213, MG214, MG218) never apply.
+- **Not supported:** `settings` (refused, exit 3), `migate rehearse`, MariaDB (its image has no `mysql` client, so
+  the run stops at once, exit 3), and a MySQL server installed on the machine. MySQL has no publications, so the
+  replication rules (MG213, MG214, MG218) never apply.
 
 The bundled migration tools that run on MySQL keep their command, except dbmate, whose MySQL driver refuses the
 `?sslmode=disable` its PostgreSQL command adds: on MySQL it runs `dbmate --url "{url}" up`. Django's history is read
-with `CONCAT`, as MySQL reads `||` as OR. dbmate 2.28, Prisma 6, Drizzle Kit 0.31 and Django 5.2
-(through PyMySQL) were run end to end on `mysql:8.4` on Linux: each caught a dropped column the old version reads and
-passed an added one. Rails has not been run on MySQL here yet.
+with `CONCAT`, as MySQL reads `||` as OR. dbmate 2.28, Prisma 6, Drizzle Kit 0.31 and Django 5.2 (through PyMySQL)
+were run end to end on `mysql:8.4` on Linux: each caught a dropped column the old version reads and passed an added
+one. Rails has not been run on MySQL here yet.
 
 ## Production's engine version
 
@@ -159,8 +162,9 @@ Production may run an older engine than the sandbox. Set `target_version` under 
 (MG701); constructs off the list are not checked. PostgreSQL has no such list: it runs on that major when it is
 installed and `MIGATE_PG_BIN` names no other. When it runs on another major, newer syntax and behaviour were not
 checked: the MG806 warning says so and the run exits 3 (could not check), or 2 when it found errors. Install
-production's major on the CI runner, or point `MIGATE_PG_BIN` at it. On SQLite, a migration in another language (TypeScript, Python, Ruby) is checked through the schema it leaves: a table, view, index
-or trigger it creates or changes. A statement that leaves no trace there, such as `ALTER TABLE ... DROP COLUMN`, is
+production's major on the CI runner, or point `MIGATE_PG_BIN` at it. On SQLite, a migration in another language
+(TypeScript, Python, Ruby) is checked through the schema it leaves: a table, view, index or trigger it creates or
+changes. A statement that leaves no trace there, such as `ALTER TABLE ... DROP COLUMN`, is
 reported as not checked (MG801), not passed.
 
 Cloudflare D1 neither publishes its SQLite version nor lets a query read it: `sqlite_version()` is outside its function
