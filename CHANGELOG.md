@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.2.0 (2026-12-05)
+
 - **`required_version` in `migate.toml`** (`">=0.2"`, `">=0.2, <0.4"`): any other migate exits 3 and says which version
   the project needs, so a CI runner on an older migate cannot pass a change by older rules. A requirement migate
   cannot read is exit 3 too. `migate init` writes `>=` the version that ran it.
