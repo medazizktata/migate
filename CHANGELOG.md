@@ -76,6 +76,10 @@
   asks the kernel, and only "no such process" counts as dead.
 - **MySQL 26 (`mysql:latest`) can be checked:** the overwritten-values check (MG106) hashed with `MD5()`, which
   MySQL 26 removed, so every run there was exit 3; it now uses `SHA2()`. The MySQL tests pass on 8.0, 8.4 and 26.10.
+- **New rule MG108 (error): a migration whose result depends on the session's time zone.** The seeded rows are
+  migrated again in a distant zone and in production's, and a column whose values move with the zone fails the check
+  (a `timestamp` to `timestamptz` without `USING ... AT TIME ZONE`, a `current_date` default). Values that follow the
+  clock are left out. Needs a `seed`; without one an MG801 note says so. Two more migrate runs per check.
 - **The sandbox runs in production's time zone, UTC when unstated** (`time_zone` under `[sandbox]`), not the
   machine's: PostgreSQL and MySQL sessions default to it and every command gets it as `TZ`. A project's own tests that
   printed local times now see UTC unless `time_zone` says otherwise.

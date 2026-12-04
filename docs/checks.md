@@ -42,6 +42,10 @@ A SQL migration that empties a table outright (a `DELETE` with no `WHERE`, also 
 error from its text (MG107), rows or not, in a check with a `[sandbox]` section; a table the same migration creates is
 exempt, and a marker accepts a deliberate emptying. So is an `UPDATE` with no `WHERE` that sets a column the base
 version had to one literal in every row; a backfill of a column the change adds, or a value computed per row, passes.
+A migration whose result depends on the session's time zone is an error (MG108): the seeded rows are migrated again
+in a distant zone and in production's (`time_zone`, UTC when unstated), and a column whose values move with the zone
+fails, while one that moves between production's two runs follows the clock and is left out
+([the sandbox guide](guides/sandbox.md#productions-time-zone)).
 
 ## Statements a running app keeps prepared
 

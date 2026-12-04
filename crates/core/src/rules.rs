@@ -120,6 +120,12 @@ pub const RULES: &[Rule] = &[
         axes: "D",
     },
     Rule {
+        id: "MG108",
+        name: "time-zone-dependent",
+        description: "The migrations leave different data when run in another session time zone: the same rows, migrated once in production's zone (or UTC) and once in a distant one, differ in a column's values or a table's rows. Production, staging and replicas in other regions would each get their own data. A timestamp converted to timestamptz without USING ... AT TIME ZONE, or a default of current_date, are typical. Set the zone in the migration (SET LOCAL TimeZone, SET time_zone) or convert with an explicit zone. Seen only on rows the sandbox holds: a seed, or the base version's tests' rows.",
+        axes: "D",
+    },
+    Rule {
         id: "MG201",
         name: "drop-column",
         description: "A column was dropped. The running app still selects or inserts it, and its values are gone. Stop using it in one release, drop it in the next.",

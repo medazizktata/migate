@@ -163,6 +163,14 @@ machine's, so a laptop and CI agree. PostgreSQL's server takes it as its default
 session's own `SET` still overrides both); every command gets it as `TZ`, which SQLite's `localtime` and the project's
 own code read. A rehearsal leaves the zone of your copy's server alone.
 
+The migrations then run twice more on the seeded rows, in a distant zone (Pacific/Chatham, or America/St_Johns when
+production is in Chatham) and in production's again, and each column's values are compared (MG108). A value that
+moves with the zone, such as a `timestamp` converted to `timestamptz` without `USING ... AT TIME ZONE 'UTC'` or a
+default of `current_date`, is an error: production, staging and replicas in other regions would each get different
+data. A value that moves between production's own two runs follows the clock (`now()`) and is left out, as is the
+migration history. Only the seed's rows are migrated again, so without a `seed` an MG801 note says this was not
+checked. It costs two more runs of the migrate command.
+
 ## Production's engine version
 
 Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,

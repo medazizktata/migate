@@ -1,4 +1,4 @@
-//! Rows and values the migrations lost (MG105, MG106), counted in the sandbox's database before and after: what the
+//! Rows and values the migrations lost (MG105, MG106), or left differently in another time zone (MG108), counted in the sandbox's database before and after: what the
 //! schema diff cannot see, since a migration can delete rows or blank a column and leave the schema as it was.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -187,5 +187,113 @@ mod tests {
             .is_empty()
         );
         assert!(found(&[("public.t", 3)], &[], &[], &[]).is_empty());
+    }
+}
+
+/// What one migration of the same rows left: each column's value digest and non-NULL count, each table's rows.
+pub type Migrated<'a> = (
+    &'a BTreeMap<String, String>,
+    &'a BTreeMap<String, u64>,
+    &'a BTreeMap<String, u64>,
+);
+
+/// An error per column (`namespace.table.column`) or table whose values or rows differ between the same rows migrated
+/// in `zone` (production's: `here`) and in `other` (`elsewhere`, `None` when the migrations failed there only), read by
+/// the same reader in the same zone. `again` migrated them once more in `zone`: what differs between `here` and
+/// `again` follows the clock (`now()`), not the zone, and is left out.
+pub fn zone_dependent(
+    zone: &str,
+    other: &str,
+    here: Migrated,
+    elsewhere: Option<Migrated>,
+    again: Migrated,
+) -> Vec<Finding> {
+    let why = format!(
+        "when the migrations run in {other} instead of {zone}: the result depends on the session's time zone, so \
+         production, staging and replicas in other zones get different data. Set the zone in the migration (SET LOCAL \
+         TimeZone, SET time_zone) or convert with an explicit one (AT TIME ZONE 'UTC')"
+    );
+    let Some(there) = elsewhere else {
+        return vec![Finding::new(
+            "MG108",
+            Severity::Error,
+            "head migrations",
+            format!("fail {why}"),
+        )];
+    };
+    let differ = |a: Migrated, b: Migrated, k: &String| {
+        a.0.get(k) != b.0.get(k) || a.1.get(k) != b.1.get(k) || a.2.get(k) != b.2.get(k)
+    };
+    let mut keys: BTreeSet<&String> = here.0.keys().chain(here.2.keys()).collect();
+    keys.extend(there.0.keys().chain(there.2.keys()));
+    keys.into_iter()
+        .filter(|k| differ(here, there, k) && !differ(here, again, k))
+        .map(|k| {
+            let what = if here.2.contains_key(k) || there.2.contains_key(k) {
+                "rows"
+            } else {
+                "values"
+            };
+            Finding::new(
+                "MG108",
+                Severity::Error,
+                k.clone(),
+                format!("{what} differ {why}"),
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod zone_tests {
+    use super::*;
+
+    fn map<V: Clone>(pairs: &[(&str, V)]) -> BTreeMap<String, V> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn values_or_rows_that_differ_by_zone_are_named_and_the_clock_is_not() {
+        let digests = map(&[
+            ("public.t.at", "a".to_string()),
+            ("public.t.made", "m1".to_string()),
+        ]);
+        let values = map(&[("public.t.at", 2u64), ("public.t.made", 2)]);
+        let rows = map(&[("public.t", 2u64)]);
+        let here = (&digests, &values, &rows);
+        let z = |there: Option<Migrated>, again: Migrated| {
+            zone_dependent("UTC", "Pacific/Chatham", here, there, again)
+        };
+        assert!(z(Some(here), here).is_empty());
+        // `at` moved with the zone; `made` (a now() default) moved with the clock, in the second UTC run too.
+        let shifted = map(&[
+            ("public.t.at", "b".to_string()),
+            ("public.t.made", "m2".to_string()),
+        ]);
+        let later = map(&[
+            ("public.t.at", "a".to_string()),
+            ("public.t.made", "m3".to_string()),
+        ]);
+        let found = z(Some((&shifted, &values, &rows)), (&later, &values, &rows));
+        assert_eq!(
+            found
+                .iter()
+                .map(|f| (f.rule, f.severity, f.object.as_str()))
+                .collect::<Vec<_>>(),
+            [("MG108", Severity::Error, "public.t.at")]
+        );
+        assert!(found[0].message.starts_with(
+            "values differ when the migrations run in Pacific/Chatham instead of UTC"
+        ));
+        let fewer = map(&[("public.t", 1u64)]);
+        let found = z(Some((&digests, &values, &fewer)), here);
+        assert_eq!(
+            found.iter().map(|f| f.object.as_str()).collect::<Vec<_>>(),
+            ["public.t"]
+        );
+        assert_eq!(z(None, here)[0].object, "head migrations");
     }
 }

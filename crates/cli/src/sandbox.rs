@@ -442,6 +442,8 @@ pub fn run(
         BTreeMap::new()
     };
 
+    // Without tests nothing else keeps a copy: keep one for the time-zone replay (MG108), before the WAL is read.
+    let zone_aside = cfg.test.is_none() && !no_rows && set_aside(&*db);
     let (wal_before, table_bytes) = (db.wal_position()?, db.table_bytes()?);
     db.watch_locks()?;
     eprintln!("migate: migrating it to HEAD");
@@ -684,13 +686,38 @@ pub fn run(
     judge_triggers(&mut findings, &changes, db.as_ref());
     // Why the tests' pass proves nothing, when it does not; the schema findings stand either way.
     let mut untested: Option<String> = None;
+    let mut zone_unchecked = false;
     match (&cfg.test, migrated) {
         (Some(test), true) => 'head: {
             if seeded_aside {
                 db.put_back()?;
+                let replay = fingerprint(db.as_ref(), history_table.as_deref())?
+                    .2
+                    .values()
+                    .any(|n| *n > 0)
+                    && set_aside(&*db);
+                if !replay {
+                    zone_unchecked = !no_rows;
+                }
                 eprintln!("migate: migrating the seeded database to HEAD again, for the tests");
                 let again =
                     kept.save("head-migrate-again", sh(&migrate, &head_dir, &migrate_env)?)?;
+                if replay && again.status.success() {
+                    let here = fingerprint(db.as_ref(), history_table.as_deref())?;
+                    findings.extend(zone_replay(
+                        &ZoneRun {
+                            sandbox: sandbox.as_ref(),
+                            db: db.as_ref(),
+                            zone: cfg.zone(),
+                            migrate: &migrate,
+                            dir: &head_dir,
+                            env: &migrate_env,
+                            kept: &kept,
+                            history: history_table.as_deref(),
+                        },
+                        &here,
+                    )?);
+                }
                 if !again.status.success() {
                     untested = Some(format!(
                         "the head migrations passed on the database the base tests filled but failed on the seeded \
@@ -786,6 +813,32 @@ pub fn run(
             "not run: no `test` under [sandbox], so only the schema diff judged this change",
         )),
         (Some(_), false) => {}
+    }
+    if zone_aside && migrated {
+        let here = fingerprint(db.as_ref(), history_table.as_deref())?;
+        findings.extend(zone_replay(
+            &ZoneRun {
+                sandbox: sandbox.as_ref(),
+                db: db.as_ref(),
+                zone: cfg.zone(),
+                migrate: &migrate,
+                dir: &head_dir,
+                env: &migrate_env,
+                kept: &kept,
+                history: history_table.as_deref(),
+            },
+            &here,
+        )?);
+    }
+    if zone_unchecked {
+        findings.push(Finding::new(
+            "MG801",
+            Severity::Note,
+            "time zone",
+            "not checked whether the migrations' result depends on the session's time zone (MG108): the copy migate \
+             migrates again holds no rows (the base tests' rows are not in it); add a `seed`"
+                .to_string(),
+        ));
     }
     let findings = finish(findings, &added, &marked_files, markers, bad_markers);
     let engine = format!(
@@ -1100,6 +1153,93 @@ fn command_env(
             .map(|(k, v)| (k.clone(), vars(v))),
     );
     Ok((env, migrate_env))
+}
+
+/// One migration of the seeded rows, as MG108 compares it: each column's value digest and count, each table's rows;
+/// not the migration history, whose times follow the clock.
+type Fingerprint = (
+    BTreeMap<String, String>,
+    BTreeMap<String, u64>,
+    BTreeMap<String, u64>,
+);
+
+fn fingerprint(db: &dyn Database, history: Option<&str>) -> Result<Fingerprint, String> {
+    let mine = |k: &String| history.is_none_or(|h| k.split('.').nth(1) != Some(h));
+    let values: BTreeMap<String, u64> = project_keys(db.value_counts()?)
+        .into_iter()
+        .filter(|(k, _)| mine(k))
+        .collect();
+    let digests = db
+        .value_digests()?
+        .into_iter()
+        .filter(|(k, _)| values.contains_key(k))
+        .collect();
+    let rows = project_keys(db.row_counts()?)
+        .into_iter()
+        .filter(|(k, _)| mine(k))
+        .collect();
+    Ok((digests, values, rows))
+}
+
+fn view(f: &Fingerprint) -> migate_core::rows::Migrated<'_> {
+    (&f.0, &f.1, &f.2)
+}
+
+/// What the time-zone replay needs to migrate the kept copy again.
+struct ZoneRun<'a> {
+    sandbox: &'a dyn migate_core::engine::Sandbox,
+    db: &'a dyn Database,
+    zone: &'a str,
+    migrate: &'a str,
+    dir: &'a Path,
+    env: &'a Env,
+    kept: &'a Kept,
+    history: Option<&'a str>,
+}
+
+/// MG108: the kept copy migrated in a distant zone, then in production's again (what differs between production's
+/// two runs follows the clock, not the zone), compared with `here`, its migration in production's zone. Leaves the
+/// copy migrated in production's zone, as `here` was, and no copy kept.
+fn zone_replay(run: &ZoneRun, here: &Fingerprint) -> Result<Vec<Finding>, String> {
+    let other = if run.zone == "Pacific/Chatham" {
+        "America/St_Johns"
+    } else {
+        "Pacific/Chatham"
+    };
+    eprintln!(
+        "migate: migrating the seeded database again in {other}, then in {} again, to see whether the result depends on \
+         the time zone",
+        run.zone
+    );
+    run.db.put_back()?;
+    run.db.set_aside()?;
+    run.sandbox.set_time_zone(other)?;
+    let mut env = run.env.clone();
+    env.insert("TZ".into(), other.into());
+    let out = run
+        .kept
+        .save("zone-migrate", sh(run.migrate, run.dir, &env)?);
+    // Read back in production's zone, as `here` was: a timestamptz renders in the reading session's zone.
+    run.sandbox.set_time_zone(run.zone)?;
+    let there = match out?.status.success() {
+        true => Some(fingerprint(run.db, run.history)?),
+        false => None,
+    };
+    run.db.put_back()?;
+    let out = run
+        .kept
+        .save("zone-migrate-again", sh(run.migrate, run.dir, run.env)?)?;
+    if !out.status.success() {
+        return Ok(Vec::new());
+    }
+    let again = fingerprint(run.db, run.history)?;
+    Ok(migate_core::rows::zone_dependent(
+        run.zone,
+        other,
+        view(here),
+        there.as_ref().map(view),
+        view(&again),
+    ))
 }
 
 /// Whether the database could be set aside for a test run; when not, the next run meets the rows this one left.

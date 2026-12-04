@@ -1837,6 +1837,32 @@ fn a_run_cleans_up_what_a_killed_run_left_behind() {
 }
 
 #[test]
+fn sqlite_a_migration_whose_result_depends_on_the_time_zone_is_mg108() {
+    // SQLite's localtime reads TZ: a fixed UTC time turned local differs by zone, not by clock.
+    let seeded = SANDBOX_TOML.replace("test = ", "seed = \"python3 seed.py\"\ntest = ");
+    let r = sandbox_repo(
+        &seeded,
+        "ALTER TABLE users ADD COLUMN day TEXT; UPDATE users SET day = datetime('2026-03-29 01:30', 'localtime');",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("error") && l.contains("MG108") && l.contains("main.users.day")),
+        "{out}"
+    );
+    let r = sandbox_repo(
+        &seeded,
+        "ALTER TABLE users ADD COLUMN day TEXT; UPDATE users SET day = datetime('2026-03-29 01:30');",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert!(
+        code != 3 && !out.lines().any(|l| l.contains("MG108")),
+        "{out}{err}"
+    );
+}
+
+#[test]
 fn sqlite_commands_run_in_utc_or_the_zone_production_runs() {
     // SQLite's localtime follows the process's TZ, so the commands get production's zone, UTC when unstated.
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
@@ -2302,6 +2328,69 @@ fn pg_repo_from(first: &str, second: &str) -> Repo {
     r.write("migrations/0002_change.sql", second);
     r.commit("change");
     r
+}
+
+#[test]
+fn postgres_a_migration_whose_result_depends_on_the_time_zone_is_mg108() {
+    let first = "create table users (id serial primary key, email text not null, legacy text, \
+                 at timestamp default '2026-03-29 01:30');";
+    let seeded = |second: &str| {
+        let r = pg_repo_from(first, second);
+        r.write(
+            "seed.sh",
+            "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into users (email) values ('s@x'), ('t@x')\"\n",
+        );
+        r.write("migate.toml", &format!("{PG_TOML}seed = \"sh seed.sh\"\n"));
+        on_main(&r, "seed");
+        r
+    };
+    // A bare conversion to timestamptz reads each stored value in the session's zone.
+    let (code, out, err) =
+        sandbox_check(&seeded("alter table users alter at type timestamptz;"), &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG108")
+            && l.contains("public.users.at")),
+        "{out}"
+    );
+    // An explicit zone, or values that follow the clock rather than the zone: no MG108.
+    for second in [
+        "alter table users alter at type timestamptz using at at time zone 'UTC';",
+        "alter table users add column made timestamptz default now();",
+    ] {
+        let (code, out, err) = sandbox_check(&seeded(second), &[]);
+        assert!(code != 3 && !out.contains("MG108"), "{second}: {out}{err}");
+    }
+    // No tests at all: the copy is kept just before the head migrations, and the seed's rows still show it.
+    let r = seeded("alter table users alter at type timestamptz;");
+    r.write(
+        "migate.toml",
+        &format!(
+            "{}seed = \"sh seed.sh\"\n",
+            PG_TOML.replace("test = \"sh old_app.sh\"\n", "")
+        ),
+    );
+    r.git(&["commit", "-q", "-am", "no tests"]);
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG108")
+            && l.contains("public.users.at")),
+        "{out}"
+    );
+    // No seed: the copy migate can migrate again holds no rows, though the base tests wrote some. Said, not passed.
+    let r = pg_repo_from(first, "alter table users alter at type timestamptz;");
+    let (_, out, err) = sandbox_check(&r, &[]);
+    assert!(
+        !out.lines()
+            .any(|l| l.starts_with("error") && l.contains("MG108"))
+            && out
+                .lines()
+                .any(|l| l.starts_with("note    MG801  time zone") && l.contains("add a `seed`")),
+        "{out}{err}"
+    );
 }
 
 #[test]
@@ -3047,10 +3136,11 @@ fn postgres_role_settings_and_default_privileges_are_named_as_not_checked() {
         &pg_repo_from(first, "alter table users add column note text;"),
         &[],
     );
-    // No "not checked", the missing ledger's note aside (the fixture keeps no ledger).
+    // No "not checked" about roles or privileges: the missing ledger's note and the time-zone one (no seed) aside.
     assert!(
-        !out.lines()
-            .any(|l| l.contains("MG801") && !l.contains("no ledger")),
+        !out.lines().any(|l| l.contains("MG801")
+            && !l.contains("no ledger")
+            && !l.contains("MG801  time zone")),
         "{out}{err}"
     );
 }
@@ -6540,6 +6630,35 @@ fn mysql_an_image_without_the_mysql_client_is_refused_at_once() {
         started.elapsed() < std::time::Duration::from_secs(120),
         "waited {:?}",
         started.elapsed()
+    );
+}
+
+#[test]
+fn mysql_a_migration_whose_result_depends_on_the_time_zone_is_mg108() {
+    // DATETIME to TIMESTAMP reads each value in the session's zone and stores it as UTC.
+    let (r, _) = my_repo_from(
+        "create table users (id int auto_increment primary key, email varchar(200) not null, legacy text, \
+         at datetime default '2026-03-29 01:30:00');",
+        "alter table users modify at timestamp null;",
+    );
+    r.write(
+        "seed.sh",
+        "$MYSQL --execute=\"insert into users (email) values ('s@x'), ('t@x')\"\n",
+    );
+    r.write(
+        "migate.toml",
+        &fs::read_to_string(r.dir.join("migate.toml"))
+            .unwrap()
+            .replace("test = ", "seed = \"sh seed.sh\"\ntest = "),
+    );
+    on_main(&r, "seed");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines().any(|l| l.starts_with("error")
+            && l.contains("MG108")
+            && l.contains("migate.users.at")),
+        "{out}"
     );
 }
 
