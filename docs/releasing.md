@@ -53,8 +53,16 @@ The first release, `0.1.0`, met them and was published on 2026-11-25, with a Lin
    ```
 
    The pre-push hook checks the commits; the tag starts `release.yml`, which runs the full suite, builds
-   `migate-v0.2.0-x86_64-unknown-linux-gnu.tar.gz` with its `.sha256`, and publishes the GitHub release with the
-   changelog section as its notes. The release job alone can write to the repository, and it runs no build.
+   `migate-v0.2.0-<target>.tar.gz` with its `.sha256` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
+   `aarch64-apple-darwin` and `x86_64-apple-darwin`, and publishes the GitHub release with the changelog section as
+   its notes. The release job alone can write to the repository, and it runs no build. Publishing the release starts
+   `action.yml`, which runs the GitHub Action on a sample repository on Linux x86_64 and arm64 and on macOS.
+5. Update Homebrew: in a clone of the tap, `medazizktata/homebrew-migate`, write the formula from the release's own
+   checksums and push it (by hand until the release job gets a token for the tap):
+
+   ```
+   bash scripts/homebrew-formula.sh v0.2.0 > Formula/migate.rb
+   ```
 
 ## Versions
 
@@ -63,5 +71,4 @@ patch number for fixes only.
 
 ## Not yet
 
-Binaries for macOS and for Linux on ARM, and the npm, pip, Homebrew and GitHub Action packages, are not built yet. macOS
-runners are free now that the repository is public, so they wait only for a release that needs them.
+The npm and pip packages are not built yet, and the release job does not update the Homebrew tap on its own (step 5).
