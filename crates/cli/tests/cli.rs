@@ -4191,7 +4191,9 @@ fn squawk_findings_on_added_postgres_migrations_are_mg820() {
         out.contains("--stdin-filepath migrations/0002_change.sql --pg-version 15;"),
         "{out}{err}"
     );
-    // Not installed, it is simply not run.
+    // Not installed, it is simply not run. Without target_version: on a server of another major that alone is exit 3.
+    r.write("migate.toml", PG_TOML);
+    r.commit("production's version unstated");
     let (code, out, err) = sandbox_check(&r, &[]);
     assert!(code == 0 && !out.contains("MG820"), "{out}{err}");
     // A SQLite sandbox does not run it.
