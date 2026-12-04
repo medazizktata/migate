@@ -60,6 +60,11 @@
   a collation change (MG206) after it.
 - **SQLite `target_version`:** digit separators (`1_000`, SQLite 3.46) are an MG701 construct, and the MG806 note
   says the check covers a fixed list of constructs.
+- **Exit code: MG806 on PostgreSQL and MySQL is now exit 3** (it was a warning, exit 0): with `target_version` set,
+  migrations that ran on another major (or another MySQL release) than production's were not checked for what is
+  newer, and neither engine has a syntax list (MG701) to fall back on, so `1_000` on a PostgreSQL 15 target passed.
+  Install production's version (or set `MIGATE_PG_BIN`, or the MySQL `image`). Errors found still exit 2. SQLite is
+  unchanged: its MG806 stays a note beside the MG701 list.
 - **Severity changes:** a dropped primary or unique key (MG304) is a warning, as a dropped foreign key is; a column
   type changed to another kind of value (a number to text, MG206) is an error, while widening within a kind stays a
   warning; an index lost with a dropped column is a warning when no index left starts with its kept columns (MG402).

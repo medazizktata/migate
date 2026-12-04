@@ -113,7 +113,8 @@ pub trait Database {
     /// version than the one reading it.
     fn newer_writer(&self) -> Option<String>;
     /// When the migrations ran on a different engine version than production's (`target`), what that leaves
-    /// unchecked. Read right after the migrations, as [`Database::newer_writer`] is.
+    /// unchecked. Read right after the migrations, as [`Database::newer_writer`] is. A warning means nothing
+    /// version-specific was checked, and the run cannot pass (exit 3); a note, that part was (SQLite's MG701 list).
     fn target_gap(&self, target: &str) -> Result<Option<Finding>, String>;
     /// Whether `trigger` on `table` would refuse any row the table holds if it were written again. Never writes to the
     /// database itself.

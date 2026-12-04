@@ -811,8 +811,9 @@ impl engine::Database for Db<'_> {
             migate_core::Severity::Warning,
             "sandbox",
             format!(
-                "the migrations ran on PostgreSQL {running}, production runs PostgreSQL {target}: install PostgreSQL \
-                 {want} (or point MIGATE_PG_BIN at it) so they run on production's version"
+                "the migrations ran on PostgreSQL {running}, production runs PostgreSQL {target}: syntax and \
+                 behaviour that differ between the two were not checked (PostgreSQL has no MG701 list); install \
+                 PostgreSQL {want} (or point MIGATE_PG_BIN at it) so they run on production's version"
             ),
         )))
     }

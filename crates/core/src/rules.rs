@@ -374,7 +374,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG806",
         name: "sandbox-version-differs",
-        description: "The migrations ran on a different engine version than production's (target_version): what differs between the two versions was not checked by running it.",
+        description: "The migrations ran on a different engine version than production's (target_version): what differs between the two versions was not checked by running it. On PostgreSQL and MySQL, which have no list of newer syntax, the run could not check (exit 3); on SQLite it is a note beside the MG701 list.",
         axes: "",
     },
     Rule {

@@ -142,7 +142,7 @@ What the MySQL engine reads and what it does not:
   every database. Not compared: grants on routines, wildcard database names, and privileges an account holds through
   a role (the role's own are compared, under the role's name).
 - **`target_version`** (`"8.0"`) is compared with the image's version: another version is MG806, naming the image to
-  set. There is no syntax check (MG701); run production's image instead.
+  set, and the run exits 3 (could not check). There is no syntax check (MG701); run production's image instead.
 - **Not supported:** `settings` (refused, exit 3), `migate rehearse`, MariaDB, and a MySQL server installed on the
   machine. MySQL has no publications, so the replication rules (MG213, MG214, MG218) never apply.
 
@@ -155,9 +155,11 @@ been run on MySQL here yet.
 ## Production's engine version
 
 Production may run an older engine than the sandbox. Set `target_version` under `[sandbox]` (`"3.37.2"` for SQLite,
-`"15"` for PostgreSQL): a SQL migration using syntax that version lacks is an error (MG701), PostgreSQL runs on that
-major when it is installed, and the run says what it could not check on production's version (MG806). On SQLite, a
-migration in another language (TypeScript, Python, Ruby) is checked through the schema it leaves: a table, view, index
+`"15"` for PostgreSQL). On SQLite, a SQL migration using a construct from a fixed list that version lacks is an error
+(MG701); constructs off the list are not checked. PostgreSQL has no such list: it runs on that major when it is
+installed and `MIGATE_PG_BIN` names no other. When it runs on another major, newer syntax and behaviour were not
+checked: the MG806 warning says so and the run exits 3 (could not check), or 2 when it found errors. Install
+production's major on the CI runner, or point `MIGATE_PG_BIN` at it. On SQLite, a migration in another language (TypeScript, Python, Ruby) is checked through the schema it leaves: a table, view, index
 or trigger it creates or changes. A statement that leaves no trace there, such as `ALTER TABLE ... DROP COLUMN`, is
 reported as not checked (MG801), not passed.
 

@@ -461,6 +461,15 @@ pub fn run(
         Some(target) => db.target_gap(target)?,
         None => None,
     };
+    // A warning: the engine checked nothing version-specific on production's version, so the run cannot pass.
+    let unrun_target = target_gap
+        .as_ref()
+        .filter(|f| f.severity == Severity::Warning)
+        .map(|_| {
+            "MG806: the migrations ran on another version than production's (target_version), and this engine has \
+             no list of newer syntax to check instead"
+                .to_string()
+        });
     let mut findings = too_new;
     match held {
         Some(held) => {
@@ -908,6 +917,10 @@ pub fn run(
     let untested = untested.map(|why| {
         format!("MG813 old-version-run-invalid: {why}. The schema findings stand; the tests judged nothing")
     });
+    let untested = match (untested, unrun_target) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (a, b) => a.or(b),
+    };
     Ok((findings, engine, untested))
 }
 

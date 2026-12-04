@@ -4613,9 +4613,16 @@ fn postgres_without_productions_version_installed_says_so() {
     std::fs::write(r.dir.join("migate.toml"), with_target(PG_TOML, "9")).unwrap();
     r.commit("target 9");
     let (code, out, err) = sandbox_check(&r, &[]);
-    assert_eq!(code, 0, "a warning, not an error: {out}{err}");
+    // PostgreSQL has no list of newer syntax: on another major, nothing version-specific was checked, so no pass.
+    assert_eq!(code, 3, "{out}{err}");
     assert!(
-        out.contains("warning MG806") && out.contains("PostgreSQL 9"),
+        err.contains("could not check") && err.contains("MG806"),
+        "{err}"
+    );
+    assert!(
+        out.contains("warning MG806")
+            && out.contains("PostgreSQL 9")
+            && out.contains("syntax and behaviour that differ between the two were not checked"),
         "{out}"
     );
 }
