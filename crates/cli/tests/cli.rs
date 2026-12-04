@@ -6388,6 +6388,29 @@ fn mysql_a_migration_that_deletes_the_rows_the_old_tests_wrote_is_mg105() {
 }
 
 #[test]
+fn mysql_a_check_not_enforced_constrains_nothing_until_it_is_enforced() {
+    // NOT ENFORCED: MySQL checks no write against it, so adding one cannot break the running version.
+    let (r, _) =
+        my_repo("alter table users add constraint no_x check (legacy <> 'x') not enforced;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG301"), "{out}");
+    // Enforcing it later is when writes start to be refused: that is the check being added.
+    let (r, _) = my_repo_from(
+        "create table users (id int auto_increment primary key, email varchar(200) not null, legacy text, \
+         constraint short check (char_length(email) < 500) not enforced);",
+        "alter table users alter check short enforced;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.lines()
+            .any(|l| l.starts_with("error") && l.contains("MG301") && l.contains("short")),
+        "{out}"
+    );
+}
+
+#[test]
 fn mysql_an_image_without_the_mysql_client_is_refused_at_once() {
     // MariaDB 11's image names its client `mariadb`: the readiness probe can never succeed, so do not wait for it.
     let (r, _) = my_repo("alter table users add column nickname text;");

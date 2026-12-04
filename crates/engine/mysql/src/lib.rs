@@ -1102,15 +1102,19 @@ pub fn snapshot(server: &Server) -> Result<Snapshot, String> {
         objects.push(on(&ns, &tbl, &name, detail));
     }
 
-    for r in take("checks") {
+    // A NOT ENFORCED check refuses no write at all, so it is no constraint: left out, enforcing it later reads as the
+    // check added (MG301), which is when writes start to be refused. Unlike PostgreSQL's NOT VALID, which checks them.
+    for r in take("checks")
+        .into_iter()
+        .filter(|r| s(r, "enforced") != "NO")
+    {
         objects.push(on(
             s(&r, "ns"),
             s(&r, "tbl"),
             s(&r, "name"),
             Detail::Check {
                 expression: s(&r, "clause").into(),
-                // NOT ENFORCED: checked on no write at all, which the model's "not validated" is closest to.
-                validated: s(&r, "enforced") != "NO",
+                validated: true,
             },
         ));
     }

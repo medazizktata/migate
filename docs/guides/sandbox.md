@@ -127,7 +127,7 @@ What the MySQL engine reads and what it does not:
 
 - **Read:** every database the migrations make, from `information_schema`: tables, columns (types in families, sizes,
   defaults with `ON UPDATE`, generated columns, `AUTO_INCREMENT`, collations), primary keys, unique keys, indexes (a
-  prefix such as `email(10)` or a functional part is an expression), checks (`NOT ENFORCED` ones as not validated),
+  prefix such as `email(10)` or a functional part is an expression), checks (a `NOT ENFORCED` one refuses no write, so it counts from when it is enforced),
   foreign keys, views, triggers and routines. An `ENUM` or `SET` column's values are an enum named after the column
   (`migate.users.status`), so a removed value is MG601 and an added one MG605, beside MG206 for the column's type.
 - **Reported as not checked (MG801) when the migrations change them:** events, an invisible index, a table on another
