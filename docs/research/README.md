@@ -9,6 +9,7 @@ engine, the way RDS is one host of PostgreSQL; it may be among the first plug-in
 | `architecture.md` | Components, plug-in interfaces, the canonical schema model, the rule list, throwaway databases, hosts, the ledger |
 | `stack.md` | Which language, measured: start-up, schema reading, throwaway Postgres, drivers, parsers, distribution |
 | `validation.md` | Is the problem real and weighty: 41 classified incidents, GitLab's 101 migration incidents, the case against, kill criteria |
+| `validation-2.md` | Second round, on 0.2.0 (2026-12-06): two blind reviewers on different models, who it fits, adoption cost, defects found |
 | `blind-review.md` | A context-free agent's review of the M0 decisions, what was verified, and the owner's decisions after it |
 | `spike-7.md` | Spike: Payload, Prisma, Django and Rails through the two-checkout sandbox on SQLite and Postgres |
 | `spike-31.md` | Spike: what the mixed-version test costs and catches (Django, Rails, the Payload-on-D1 app) |
