@@ -41,7 +41,7 @@ Sources and the full census of 41 incidents: `research/validation.md`.
 |---|---|---|
 | Migration linters (Squawk, MigrationPilot, strong_migrations, django-migration-linter) | Read the migration's SQL or code and flag risky statements | Each covers one database or one framework; reading text cannot see that the *old app* still uses a column, or that an *added* column breaks its queries |
 | Your migration tool (Prisma, Drizzle, Payload, Rails, Django, Flyway) | Runs migrations; some keep checksums | Guards only its own history, often only with a warning; none checks the running app |
-| Atlas | Schema management with lint and drift checks | Replaces your migration tool; its analysis of triggers, views and most databases needs a paid login |
+| Atlas | Schema management with lint and drift checks | Works on top of five migration tools' directories (Flyway, Liquibase, golang-migrate, goose, dbmate); its analysis of triggers, views and most databases needs a paid login |
 | DbProof (2026, beta) | Runs your migrations on a copy of production's schema in CI | PostgreSQL and GitHub only, hosted, needs an account, and only warns about a dropped column |
 
 Linting is crowded: hundreds of new "migration linter" repositories appeared in 2026. What nobody offers for free, for
@@ -189,7 +189,7 @@ planned before large-database support is claimed.
 |---|---|---|---|---|
 | Runs the *old app* against the new schema | no | no | no | **yes** |
 | Catches an *added* column breaking the old app's queries (GitLab #5171) | no | no | no | **yes on PostgreSQL**, through prepared statements (MG814); an ORM's column cache needs the pre-boot mode |
-| Works with your existing migration tool | yes | no (replaces it) | 4 tools | **yes (data files per tool)** |
+| Works with your existing migration tool | yes | 5 formats (Flyway, Liquibase, golang-migrate, goose, dbmate) | 4 tools | **yes (data files per tool)** |
 | Databases | one each | several (most paid) | PostgreSQL | **any, by plug-in** |
 | Account or login | no | for most checks | yes | **no** |
 | Overrides need a reason | no | no | no | **yes** |
