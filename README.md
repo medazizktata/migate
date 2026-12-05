@@ -14,19 +14,31 @@ home (Payload's does on every `payload migrate`, unless its config sets `telemet
 shell's variables: only the system's (`PATH`, `HOME`, locale) and language managers' pass, plus those `pass_env`
 names, since an inherited connection URL could point at production.
 
-**Status: early.** The first release, 0.1.0, was published on GitHub on 2026-11-25 ([`CHANGELOG.md`](CHANGELOG.md)).
-It works on SQLite projects (Cloudflare D1's local mode included) and on PostgreSQL projects, with a throwaway local
-server. [`docs/product.md`](docs/product.md) marks what is built and what is planned.
+**Status: early.** The latest release, 0.2.0, was published on GitHub on 2026-12-05 ([`CHANGELOG.md`](CHANGELOG.md)).
+It works on SQLite projects (Cloudflare D1's local mode included), on PostgreSQL projects, with a throwaway local
+server, and on MySQL projects, with a throwaway server in a container. [`docs/product.md`](docs/product.md) marks what is built and what is planned.
 
 ## Install
 
-From a clone, on macOS or Linux, with Rust 1.89 or newer:
+With Homebrew, on macOS or Linux (the tap once per machine; `brew install medazizktata/migate/migate` does both):
 
 ```sh
-cargo install --locked --path crates/cli
+brew tap medazizktata/migate
+brew install migate
 ```
 
-This puts `migate` in `~/.cargo/bin`. Each GitHub release also carries a Linux binary.
+In GitHub Actions, on every pull request (it runs `migate check`; `args` passes other commands and flags):
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- uses: medazizktata/migate@v0.2.0
+```
+
+Each [release](https://github.com/medazizktata/migate/releases) carries binaries for macOS (Apple silicon, Intel) and
+Linux (x86_64, arm64; static), each with its checksum. From a clone, with Rust 1.89 or newer,
+`cargo install --locked --path crates/cli` puts `migate` in `~/.cargo/bin`.
 
 ## Usage
 

@@ -4,7 +4,7 @@
 live against the database your new migrations produce, and stops the release if the old app would break.** It works with
 the migration tool, database and hosting you already use.
 
-Status (2026-12-02): partly built; 0.1.0 published 2026-11-25 (`CHANGELOG.md`). Built and tested on SQLite and PostgreSQL:
+Status (2026-12-05): partly built; 0.2.0 published 2026-12-05 (`CHANGELOG.md`). Built and tested on SQLite and PostgreSQL:
 the migration record and order checks, the throwaway-database run, the old app's tests against the new schema, the
 schema comparison (with changes it cannot model named as not checked), the live-use check for dropped columns,
 lost-row and lost-value counts, and, at release, the comparison with production's migration history. The
@@ -249,7 +249,7 @@ end-of-life dates (partitions and extension objects skipped; an extension that o
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
 | `migate rehearse`: the pending migrations on a copy of production made by your commands, timed (PostgreSQL) | built and tested (end-to-end on a local server standing in for production) |
 | The pre-boot runner, the read-only production counts, PR comment | planned (backlog) |
-| First release | 0.1.0, published 2026-11-25 (`../CHANGELOG.md`): a binary for x86-64 Linux; no npm, pip, Homebrew or GitHub Action package yet |
+| Releases | 0.1.0 (2026-11-25), 0.2.0 (2026-12-05; `../CHANGELOG.md`): binaries for macOS and Linux, a Homebrew tap (`brew install medazizktata/migate/migate`) and a GitHub Action (`uses: medazizktata/migate@v0.2.0`, unlisted on the Marketplace); no npm or pip package yet |
 
 Name: migate. Licence: Apache-2.0. Language: Rust.
 
