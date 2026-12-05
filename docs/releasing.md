@@ -67,7 +67,7 @@ The first release, `0.1.0`, met them and was published on 2026-11-25, with a Lin
    ```
 
 6. Publish to npm: build the five packages from the release's own archives (checksums verified), then publish the
-   four platform packages before `migate`, whose optional dependencies name them:
+   four platform packages before the launcher (folder `migate`), whose optional dependencies name them:
 
    ```
    bash scripts/npm-packages.sh v0.2.0 /tmp/npm
@@ -76,8 +76,9 @@ The first release, `0.1.0`, met them and was published on 2026-11-25, with a Lin
    done
    ```
 
-   `migate` is a launcher (`npm/migate/bin/migate.js`) that runs the binary from the platform package npm installed
-   for the machine; nothing runs at install, so `npm install --ignore-scripts` works. The first publish of each
+   The launcher is published as `@medazizktata/migate` (npm refused the plain name `migate` as too close to an
+   existing package); its command is still `migate`. It (`npm/migate/bin/migate.js`) runs the binary from the
+   platform package npm installed for the machine; nothing runs at install, so `npm install --ignore-scripts` works. The first publish of each
    package is by hand, logged in to npm; after it, each package can trust this repository's release workflow
    (npm's trusted publishing), and a release job can publish with provenance and no stored token.
 

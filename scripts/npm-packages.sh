@@ -55,7 +55,7 @@ cp "$here/npm/migate/bin/migate.js" "$dir/bin/migate.js"
 cp "$here/LICENSE" "$dir/"
 cat > "$dir/package.json" <<EOF
 {
-  "name": "migate",
+  "name": "@medazizktata/migate",
   "version": "$version",
   "description": "Offline release gate for database migrations: catch the migration that would break production",
   "license": "Apache-2.0",
@@ -73,4 +73,4 @@ cat > "$dir/package.json" <<EOF
   }
 }
 EOF
-echo "npm packages for $tag in $out: migate, migate-darwin-arm64, migate-darwin-x64, migate-linux-arm64, migate-linux-x64"
+echo "npm packages for $tag in $out: @medazizktata/migate (in migate/), migate-darwin-arm64, migate-darwin-x64, migate-linux-arm64, migate-linux-x64"
