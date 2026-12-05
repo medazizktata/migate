@@ -66,6 +66,21 @@ The first release, `0.1.0`, met them and was published on 2026-11-25, with a Lin
    bash scripts/homebrew-formula.sh v0.2.0 > Formula/migate.rb
    ```
 
+6. Publish to npm: build the five packages from the release's own archives (checksums verified), then publish the
+   four platform packages before `migate`, whose optional dependencies name them:
+
+   ```
+   bash scripts/npm-packages.sh v0.2.0 /tmp/npm
+   for p in migate-darwin-arm64 migate-darwin-x64 migate-linux-arm64 migate-linux-x64 migate; do
+     (cd /tmp/npm/$p && npm publish --access public)
+   done
+   ```
+
+   `migate` is a launcher (`npm/migate/bin/migate.js`) that runs the binary from the platform package npm installed
+   for the machine; nothing runs at install, so `npm install --ignore-scripts` works. The first publish of each
+   package is by hand, logged in to npm; after it, each package can trust this repository's release workflow
+   (npm's trusted publishing), and a release job can publish with provenance and no stored token.
+
 ## Versions
 
 `0.y.z` until the first public release. While at 0: the minor number for new checks, rules or configuration, the
@@ -73,4 +88,5 @@ patch number for fixes only.
 
 ## Not yet
 
-The npm and pip packages are not built yet, and the release job does not update the Homebrew tap on its own (step 5).
+The pip package is not built yet, and the release job neither updates the Homebrew tap (step 5) nor publishes to
+npm (step 6) on its own.
