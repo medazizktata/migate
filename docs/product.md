@@ -157,8 +157,8 @@ planned before large-database support is claimed.
 
 ## Principles
 
-- **It guards your migration tool; it does not replace it.** You keep Prisma, Drizzle, Payload, Rails, Django, Flyway or
-  whatever you use; migate runs your own command.
+- **It guards your migration tool; it does not replace it.** You keep Prisma, Drizzle, Payload, Rails, Django, Supabase,
+  dbmate or Wrangler D1; migate runs your own command. Other tools (Flyway, Alembic, goose) are not supported yet.
 - **Any database, any host.** Support is a plug-in per database and per host, not a promise for one platform. SQLite
   (including Cloudflare D1) and PostgreSQL come first; MySQL 8.4 follows (built, with limits); MariaDB and SQL Server
   after.
@@ -203,7 +203,8 @@ planned before large-database support is claimed.
   usually a file, not code.
 - **CI:** any CI that can run a binary; a GitHub Action, SARIF for GitHub code scanning, and one pull request comment
   that is updated, not repeated.
-- **Install:** one binary through npm, pip (`migate-cli`), Homebrew and a GitHub Action.
+- **Install:** one binary through Homebrew, npm (`@medazizktata/migate`) and a GitHub Action; a pip package
+  (`migate-cli`) is planned.
 
 ## How we will know it works
 
@@ -249,7 +250,7 @@ end-of-life dates (partitions and extension objects skipped; an extension that o
 | `migate history`: production's migration history against the repository and the ledger (MG010-MG012) | built and tested (`end-to-end-testing/2026-11-21-history-on-real-tools.md`) |
 | `migate rehearse`: the pending migrations on a copy of production made by your commands, timed (PostgreSQL) | built and tested (end-to-end on a local server standing in for production) |
 | The pre-boot runner, the read-only production counts, PR comment | planned (backlog) |
-| Releases | 0.1.0 (2026-11-25), 0.2.0 (2026-12-05; `../CHANGELOG.md`): binaries for macOS and Linux, a Homebrew tap (`brew install medazizktata/migate/migate`) and a GitHub Action (`uses: medazizktata/migate@v0.2.0`, unlisted on the Marketplace); no npm or pip package yet |
+| Releases | 0.1.0 (2026-11-25), 0.2.0 (2026-12-05; `../CHANGELOG.md`): binaries for macOS and Linux, a Homebrew tap (`brew install medazizktata/migate/migate`) and a GitHub Action (`uses: medazizktata/migate@v0.2.0`, unlisted on the Marketplace) and an npm package (`@medazizktata/migate`); no pip package yet |
 
 Name: migate. Licence: Apache-2.0. Language: Rust.
 
