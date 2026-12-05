@@ -1,12 +1,22 @@
 # migate
 
-A free, offline release gate for database migrations, built to work with any migrator, any database and any host.
-Today it runs eight migration tools (Drizzle, Prisma, Payload, Rails, Django, Supabase, dbmate, Wrangler D1) on SQLite
-and PostgreSQL. Its primary check runs the version of your app that is still live against the database after your
-new migrations, so a migration that would break the running app is stopped before it ships. It also stops a migration
-from changing after production ran it, from being silently skipped, and from disagreeing with production's own
-history. A migration that runs out of order is an error where the tool would skip it or where `out_of_order = "block"`
-is set, and a warning otherwise (the tool still runs it, late).
+**Catch the migration that would break production, before you merge it.**
+
+![migate check failing a pull request that drops a column the running version still uses](docs/demo/demo.gif)
+
+migate is a free, offline release gate for database migrations. It runs your migrations on a throwaway database,
+then runs the version of your app that is still live against it, so a migration that would break the running app is
+stopped before it ships. It also stops a migration from changing after production ran it, from being silently skipped,
+and from disagreeing with production's own history. A migration that runs out of order is an error where the tool
+would skip it or where `out_of_order = "block"` is set, and a warning otherwise (the tool still runs it, late). It
+works with eight migration tools (Drizzle, Prisma, Payload, Rails, Django, Supabase, dbmate, Wrangler D1) on SQLite,
+PostgreSQL and MySQL.
+
+```sh
+brew tap medazizktata/migate && brew install migate
+migate init     # a first migate.toml from what the repository shows
+migate check    # on every pull request; in GitHub Actions: uses: medazizktata/migate@v0.2.0
+```
 
 Offline means migate itself needs no network and sends nothing anywhere; the commands you give it keep your machine's
 network, so an install in `setup` still downloads what your lockfile names, and a framework's telemetry still reports
@@ -16,7 +26,8 @@ names, since an inherited connection URL could point at production.
 
 **Status: early.** The latest release, 0.2.0, was published on GitHub on 2026-12-05 ([`CHANGELOG.md`](CHANGELOG.md)).
 It works on SQLite projects (Cloudflare D1's local mode included), on PostgreSQL projects, with a throwaway local
-server, and on MySQL projects, with a throwaway server in a container. [`docs/product.md`](docs/product.md) marks what is built and what is planned.
+server, and on MySQL projects, with a throwaway server in a container. [`docs/product.md`](docs/product.md) marks
+what is built and what is planned.
 
 ## Install
 
