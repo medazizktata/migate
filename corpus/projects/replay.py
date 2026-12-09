@@ -5,10 +5,12 @@
 # Usage:
 #   GH=gh python3 -I corpus/projects/replay.py fetch <project> <cache dir>
 #   python3 -I corpus/projects/replay.py run <project> <migate binary> <cache dir> <output dir> [--plant <sql>] [pair ...]
+#   python3 -I corpus/projects/replay.py lint <project> <squawk binary> <cache dir> <output dir>
 # <project> is a folder beside this script holding project.py. fetch pins each release tag to its commit in the
 # project's pins.tsv (a pinned tag is never re-resolved) and downloads the migration files at those commits into the
 # cache: never into this repository, whatever their licence. run writes <out>/fixtures/<pair>, <out>/<pair>.{json,err,
-# code} and <out>/pairs.tsv. --plant adds one more file with <sql> to every pair's newer release, to calibrate a run.
+# code} and <out>/pairs.tsv. lint runs Squawk alone, with its default rules, on the files each pair adds and writes
+# <out>/lint.tsv, to set beside pairs.tsv: what a linter says of the same releases. --plant adds one more file with <sql> to every pair's newer release, to calibrate a run.
 import hashlib, importlib.util, json, os, pathlib, re, shlex, subprocess, sys, time, urllib.error, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -21,6 +23,18 @@ for f in migrations/*.sql; do
   q -f "$f"
   q -c "insert into d1_migrations (name) values ('$n')"
 done
+'''
+# The same in one session, for long histories; Prisma and Drizzle also apply every pending file over one connection.
+PG_APPLY_ONE_SESSION = r'''set -e
+export PGOPTIONS="-c client_min_messages=warning"
+psql -X -q -v ON_ERROR_STOP=1 -d "$DATABASE_URL" -c "create table if not exists d1_migrations (id serial primary key, name text unique)"
+done=" $(psql -X -A -t -d "$DATABASE_URL" -c "select name from d1_migrations" | tr '\n' ' ') "
+for f in migrations/*.sql; do
+  n=$(basename "$f")
+  case "$done" in *" $n "*) continue ;; esac
+  printf '%s\n' "\\i $f" "reset all;" "insert into d1_migrations (name) values ('$n');"
+done > apply.psql
+psql -X -q -v ON_ERROR_STOP=1 -d "$DATABASE_URL" -f apply.psql
 '''
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
        "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"]
@@ -174,8 +188,33 @@ def run(name, binary, cache, out, plant, only):
     print(f"\nbinary sha256 {want}")
 
 
+def lint(name, squawk, cache, out):
+    prepare = getattr(project(name), "prepare", lambda text: text)
+    releases = json.loads((cache / "releases.json").read_text())
+    out.mkdir(parents=True, exist_ok=True)
+    rows, linted = [], 0
+    for old, new in zip(releases, list(releases)[1:]):
+        before = dict(releases[old])
+        for f, sha in releases[new]:
+            if f in before:
+                continue
+            linted += 1
+            sql = prepare((cache / "blobs" / sha).read_bytes())
+            r = subprocess.run([str(squawk), "--reporter", "json", "--stdin-filepath", f], input=sql,
+                               capture_output=True, cwd=out)  # out: no .squawk.toml of this repository
+            if r.returncode not in (0, 1) or not r.stdout.strip():
+                sys.exit(f"squawk gave no result on {f}: {r.stderr.decode()}")
+            rows += [(f"{old}..{new}", f, str(x["line"] + 1), x["rule_name"]) for x in json.loads(r.stdout)]
+    with open(out / "lint.tsv", "w") as o:
+        o.write("pair\tfile\tline\trule\n")
+        o.writelines("\t".join(r) + "\n" for r in rows)
+    print(f"{linted} files linted, {len(rows)} findings")
+
+
 if sys.argv[1] == "fetch":
     fetch(sys.argv[2], pathlib.Path(sys.argv[3]).resolve())
+elif sys.argv[1] == "lint":
+    lint(sys.argv[2], *(pathlib.Path(a).resolve() for a in sys.argv[3:6]))
 else:
     args = sys.argv[6:]
     plant = None

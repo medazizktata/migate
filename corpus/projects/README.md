@@ -2,8 +2,8 @@
 
 The situations in `../situations.json` are other tools' test cases: they show whether migate catches each kind of
 hazard. This folder asks the other question, how often migate alarms on real changes that shipped fine. Each project
-here publishes its migrations and promises in writing that consecutive releases are compatible, so every error or
-warning migate raises on one of its releases is a false-positive candidate until the change is read.
+here publishes its migrations. Mattermost and Synapse also promise in writing that consecutive releases are compatible,
+so every error or warning migate raises on one of their releases is a false-positive candidate until the change is read.
 
 One folder per project:
 
@@ -17,8 +17,8 @@ One folder per project:
 
 A project's files are fetched at run time into a cache outside the repository, as linters that test themselves against
 real code do (Ruff's ecosystem check, mypy_primer): only the list of projects, pinned to commits, lives here. The
-projects here are AGPL-3.0, which Apache-2.0 code cannot include, and a proprietary project's files could not be
-included at all. So this folder holds:
+projects here are AGPL-3.0, which Apache-2.0 code cannot include, or add conditions of their own, and a
+proprietary project's files could not be included at all. So this folder holds:
 
 - facts about each project: its URL, licence, folder layout, release tags and their commits;
 - migate's own output and verdicts, in our own words. A verdict may name a table, a column or a file, and say what the
@@ -42,7 +42,8 @@ every pair's newer release, to calibrate a run both ways.
 
 ## Adding a project
 
-1. It must publish its migrations as SQL, and say in writing that consecutive releases are compatible (or which are).
+1. It must publish its migrations as SQL, and to count false alarms, say in writing that consecutive releases are
+   compatible (or which are).
 2. Write `<name>/project.py`: `REPO`, `FIRST` (the first release, as a tuple), and `files(commit)` returning
    `(name in the fixture, path in the repository, blob sha)` for each migration, plus the paths it skips. Names must
    sort in the order the project applies the files, start with a number unique to the file, and keep that number in
@@ -120,3 +121,9 @@ stays quiet, and `/usr/bin/true` as the binary is reported as giving no output. 
 rank within one release; a file Synapse later added before others in its version shifted their numbers, and migate
 reported the renamed files as failed migrations (9 MG803). Numbers now come from every release at once, and `run`
 counts any file a fixture renames, so the same mistake shows.
+
+## Documenso and LobeChat
+
+TypeScript apps on PostgreSQL, with Prisma and Drizzle. No written compatibility promise was found for either, so an
+alarm is judged by reading the older release's code, and the verdicts are per release, not per alarm (no `alarms.tsv`).
+They were replayed to set migate beside Squawk (`replay.py lint`): `docs/research/linter-comparison.md`.
