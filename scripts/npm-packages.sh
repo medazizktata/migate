@@ -52,7 +52,7 @@ package x86_64-unknown-linux-musl migate-linux-x64 linux x64
 dir="$out/migate"
 mkdir -p "$dir/bin"
 cp "$here/npm/migate/bin/migate.js" "$dir/bin/migate.js"
-cp "$here/LICENSE" "$dir/"
+cp "$here/LICENSE" "$here/README.md" "$dir/"
 cat > "$dir/package.json" <<EOF
 {
   "name": "@medazizktata/migate",
