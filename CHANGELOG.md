@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A migration the migrate command leaves out is no longer a pass (MG804, exit 3).** migate compares the tool's
+  history with the migration files after each migrate run, in `check` and `rehearse`. A command that exited 0 without
+  running the change, at the base or at HEAD, gave exit 0 with nothing said. A `history_query` must return each
+  migration's version or name. For a Django app the history never names (not installed), an added migration is an MG801
+  warning.
 - **`--strict` (or `strict = true`) now also fails (exit 2) on the warnings about locks, table rewrites and dropped
   indexes:** MG206, MG208, MG402, MG411, MG412, MG413 and MG414. They exited 0. A gate that uses `--strict` can turn
   red on a change it passed before: set a lock timeout, build the index concurrently, or accept the finding with a

@@ -701,6 +701,15 @@ impl engine::Database for Db<'_> {
         n.trim().parse().map_err(|e| format!("count `{n}`: {e}"))
     }
 
+    fn first_column(&self, sql: &str) -> Result<Vec<String>, String> {
+        let sql = format!("select c from ({sql}) q(c) where c is not null");
+        Ok(psql(&self.0.bin, &self.0.url, &sql)?
+            .lines()
+            .filter(|v| !v.is_empty())
+            .map(String::from)
+            .collect())
+    }
+
     fn row_counts(&self) -> Result<BTreeMap<String, u64>, String> {
         let rows = rows(
             &self.0.bin,

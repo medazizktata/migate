@@ -199,7 +199,9 @@ pub fn run(
         .into_iter()
         .map(|f| f.path)
         .collect();
-    let added: Vec<(String, String)> = project::read(&head_dir, migrator)?
+    let head = project::read(&head_dir, migrator)?;
+    let head_migrations = head.migrations;
+    let added: Vec<(String, String)> = head
         .files
         .into_iter()
         .filter(|f| !at_base.contains(&f.path))
@@ -317,6 +319,17 @@ pub fn run(
                 ),
             ));
         }
+        let mut unrun = None;
+        if out.status.success() {
+            unrun = match sandbox.open(history) {
+                Ok(db) => {
+                    let (skipped, unknown) = left_out(db.as_ref(), history, &[], &head_migrations);
+                    findings.extend(unknown);
+                    skipped
+                }
+                Err(e) => Some(not_migrated(e)),
+            };
+        }
         findings.push(Finding::new(
             "MG810",
             Severity::Note,
@@ -327,7 +340,7 @@ pub fn run(
             ),
         ));
         let findings = finish(findings, &added, &marked_files, markers, bad_markers);
-        return Ok((findings, "not started: no migrations at base".into(), None));
+        return Ok((findings, "not started: no migrations at base".into(), unrun));
     }
 
     if let Some(rel) = &cfg.shared {
@@ -367,24 +380,20 @@ pub fn run(
             tail(&out)
         ));
     }
-    let not_migrated = |why: String| {
-        format!(
-            "MG804 sandbox-not-migrated: {why}. The migrate command probably wrote somewhere else: check that it is \
-             told where the database is ({{db}} in a variable under [sandbox] env, or {{dir}} in a flag such as \
-             --persist-to), and that [sandbox] database names the file it writes"
-        )
-    };
     let db = sandbox.open(history).map_err(not_migrated)?;
-    let ran = project::read(&base_dir, migrator)?.migrations.len();
-    if ran > 0 {
-        let rows = db
-            .count_rows(history)
-            .map_err(|e| not_migrated(format!("its migration history cannot be read ({e})")))?;
-        if rows == 0 {
-            return Err(not_migrated(format!(
-                "its migration history is empty after {ran} base migrations"
-            )));
-        }
+    let base_migrations = project::read(&base_dir, migrator)?.migrations;
+    let at_start = db
+        .first_column(history)
+        .map_err(|e| not_migrated(format!("its migration history cannot be read ({e})")))?;
+    if at_start.is_empty() && !base_migrations.is_empty() {
+        return Err(not_migrated(format!(
+            "its migration history is empty after {} base migrations",
+            base_migrations.len()
+        )));
+    }
+    // An app the project has not installed is the same at base as at head: only this change's migrations speak of it.
+    if let (Some(unrun), _) = left_out(db.as_ref(), history, &[], &base_migrations) {
+        return Err(unrun);
     }
     let before = without_host_tables(db.snapshot()?);
     let invalid =
@@ -565,6 +574,17 @@ pub fn run(
         ));
     }
     let migrated = out.status.success();
+    // What the command left out while exiting 0: nothing here, nor the tests below, judged it.
+    let mut unrun = None;
+    if migrated {
+        let (skipped, unknown) = left_out(db.as_ref(), history, &at_start, &head_migrations);
+        unrun = skipped;
+        findings.extend(
+            unknown
+                .into_iter()
+                .filter(|f| !base_migrations.iter().any(|m| m.id == f.object)),
+        );
+    }
     if !migrated {
         findings.push(Finding::new(
             "MG803",
@@ -729,6 +749,13 @@ pub fn run(
                     ));
                     break 'head;
                 }
+                // A tool that keeps what it ran outside the database leaves this copy as it was.
+                if unrun.is_none() {
+                    unrun = left_out(db.as_ref(), history, &at_start, &head_migrations).0;
+                }
+            }
+            if unrun.is_some() {
+                break 'head;
             }
             let recorded = db.count_rows(history)?;
             // The head version's tests write the rows the readback reads: on the migrated database as it was.
@@ -855,11 +882,64 @@ pub fn run(
     let untested = untested.map(|why| {
         format!("MG813 old-version-run-invalid: {why}. The schema findings stand; the tests judged nothing")
     });
-    let untested = match (untested, unrun_target) {
-        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
-        (a, b) => a.or(b),
+    let why: Vec<String> = [unrun, untested, unrun_target]
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok((findings, engine, (!why.is_empty()).then(|| why.join("; "))))
+}
+
+fn not_migrated(why: String) -> String {
+    format!(
+        "MG804 sandbox-not-migrated: {why}. The migrate command probably wrote somewhere else: check that it is told \
+         where the database is ({{db}} in a variable under [sandbox] env, or {{dir}} in a flag such as --persist-to), \
+         and that [sandbox] database names the file it writes"
+    )
+}
+
+/// After a migrate run that exited 0: why the run cannot pass, when the history lacks a migration of `repo`, and a
+/// finding for each migration whose app the history never names.
+fn left_out(
+    db: &dyn Database,
+    history: &str,
+    before: &[String],
+    repo: &[migate_core::order::Migration],
+) -> (Option<String>, Vec<Finding>) {
+    let after = match db.first_column(history) {
+        Ok(after) => after,
+        Err(e) => {
+            let why = not_migrated(format!("its migration history cannot be read ({e})"));
+            return (Some(why), Vec::new());
+        }
     };
-    Ok((findings, engine, untested))
+    let left = migate_core::history::left_out(before, &after, repo);
+    let skipped = (!left.skipped.is_empty()).then(|| {
+        format!(
+            "MG804 sandbox-not-migrated: the migrate command exited 0, but the migration history does not list {}{}. \
+             They were not checked. Either the command left them out (its folder, a filter, or state it keeps outside \
+             the database), or history_query in migate.toml does not return each migration's version or name",
+            left.skipped[..left.skipped.len().min(3)].join(", "),
+            match left.skipped.len() {
+                0..=3 => String::new(),
+                n => format!(" and {} more", n - 3),
+            }
+        )
+    });
+    let unknown = left
+        .unknown
+        .into_iter()
+        .map(|id| {
+            Finding::new(
+                "MG801",
+                Severity::Warning,
+                id,
+                "not checked: the migration did not run, and the migration history names no app like its folder: the \
+                 project has not installed the app (INSTALLED_APPS), or the command left it out"
+                    .to_string(),
+            )
+        })
+        .collect();
+    (skipped, unknown)
 }
 
 /// The table a migrator's history query reads (`SELECT name FROM d1_migrations` gives `d1_migrations`), without its
@@ -879,6 +959,8 @@ pub struct Rehearsed {
     pub engine: String,
     pub took: Duration,
     pub applied: Vec<String>,
+    /// Why the rehearsal is not a pass, when the migrate command left a migration out.
+    pub not_checked: Option<String>,
 }
 
 /// Run the migrations production has not run (`ran`, from the ledger) on a copy of production made by `[rehearsal]`:
@@ -988,29 +1070,17 @@ pub fn rehearse(
     }
 
     let db = sandbox.open(history)?;
-    let psql = placeholders
-        .iter()
-        .find(|(k, _)| *k == "psql")
-        .map(|(_, v)| v.clone())
-        .unwrap_or_else(|| "psql".into());
-    let read = Command::new(&psql)
-        .args(["-XAtq", &url, "-c", history])
-        .output()
-        .map_err(|e| format!("psql could not start: {e}"))?;
-    if !read.status.success() {
-        return Err(format!(
-            "the copy's migration history cannot be read (is it a copy of production?):\n{}",
-            String::from_utf8_lossy(&read.stderr).trim_end()
-        ));
-    }
-    let applied: Vec<String> = String::from_utf8_lossy(&read.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect();
+    let applied = db.first_column(history).map_err(|e| {
+        format!("the copy's migration history cannot be read (is it a copy of production?):\n{e}")
+    })?;
     // The migrations production has not run, by the ledger: where findings point and markers count.
-    let pending: Vec<(String, String)> = project::read(&head_dir, migrator)?
+    let project = project::read(&head_dir, migrator)?;
+    let to_run: Vec<_> = project
+        .migrations
+        .into_iter()
+        .filter(|m| !ran.contains(&m.id))
+        .collect();
+    let pending: Vec<(String, String)> = project
         .files
         .into_iter()
         .filter(|f| !ran.contains(&f.id))
@@ -1056,6 +1126,12 @@ pub fn rehearse(
             ),
         ));
     }
+    let mut not_checked = None;
+    if out.status.success() {
+        let (skipped, unknown) = left_out(db.as_ref(), history, &applied, &to_run);
+        not_checked = skipped;
+        findings.extend(unknown);
+    }
     let zone_given = cfg.time_zone.is_some()
         || cfg
             .settings
@@ -1100,6 +1176,7 @@ pub fn rehearse(
         engine,
         took,
         applied,
+        not_checked,
     })
 }
 

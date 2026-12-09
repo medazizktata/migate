@@ -392,7 +392,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG804",
         name: "sandbox-not-migrated",
-        description: "The base migrations did not write to the throwaway database, so nothing was checked. Usually the configured variable is not the one the project reads.",
+        description: "The migrate command exited 0 without migrating the throwaway database: it wrote to another one (usually the configured variable is not the one the project reads), or the migration history it left lacks a migration the repository has. What was left out was not checked, so the run cannot pass (exit 3); findings on what did run still stand.",
         axes: "",
     },
     Rule {

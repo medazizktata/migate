@@ -455,6 +455,18 @@ impl engine::Database for Db<'_> {
         n.trim().parse().map_err(|e| format!("count `{n}`: {e}"))
     }
 
+    fn first_column(&self, sql: &str) -> Result<Vec<String>, String> {
+        // `--batch` separates columns with a tab and writes NULL as the word.
+        Ok(self
+            .0
+            .mysql(sql)?
+            .lines()
+            .filter_map(|l| l.split('\t').next())
+            .filter(|v| !v.is_empty() && *v != "NULL")
+            .map(String::from)
+            .collect())
+    }
+
     fn row_counts(&self) -> Result<BTreeMap<String, u64>, String> {
         let tables = self.0.tables()?;
         if tables.is_empty() {

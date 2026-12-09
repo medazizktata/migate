@@ -20,7 +20,7 @@ use migate_core::schema::{
     Column, DataType, Detail, ForeignKey, Generated, Index, IndexPart, Kind, Object, Snapshot,
     TypeFamily,
 };
-use rusqlite::{Connection, OpenFlags, backup::Backup};
+use rusqlite::{Connection, OpenFlags, backup::Backup, types::Value};
 use sha2::{Digest, Sha256};
 
 mod features;
@@ -99,6 +99,25 @@ pub fn count_rows(path: &Path, sql: &str) -> Result<usize, Error> {
         n += 1;
     }
     Ok(n)
+}
+
+/// The first column of `sql`'s rows as text, without NULLs, read through the read-only copy.
+pub fn first_column(path: &Path, sql: &str) -> Result<Vec<String>, Error> {
+    check_file(path)?;
+    let copy = copy_of(&[("main", path)])?;
+    let mut stmt = copy.prepare(sql)?;
+    let mut rows = stmt.query([])?;
+    let mut values = Vec::new();
+    while let Some(row) = rows.next()? {
+        match row.get(0)? {
+            Value::Null => {}
+            Value::Integer(n) => values.push(n.to_string()),
+            Value::Real(n) => values.push(n.to_string()),
+            Value::Text(t) => values.push(t),
+            Value::Blob(b) => values.push(String::from_utf8_lossy(&b).into_owned()),
+        }
+    }
+    Ok(values)
 }
 
 /// The row count of every table in the database at `path` (namespace `main`), read through the read-only copy.
@@ -978,6 +997,9 @@ impl engine::Database for File {
     }
     fn count_rows(&self, sql: &str) -> Result<usize, String> {
         count_rows(&self.0, sql).map_err(|e| e.0)
+    }
+    fn first_column(&self, sql: &str) -> Result<Vec<String>, String> {
+        first_column(&self.0, sql).map_err(|e| e.0)
     }
     fn row_counts(&self) -> Result<BTreeMap<String, u64>, String> {
         row_counts(&self.0).map_err(|e| e.0)

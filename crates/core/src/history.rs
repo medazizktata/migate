@@ -13,6 +13,44 @@ fn records(value: &str, m: &Migration) -> bool {
         || (!m.group.is_empty() && value == format!("{}/{}", m.group, m.version))
 }
 
+/// What a migrate run that exited 0 left out, by the history it wrote.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Migrations the tool did not run.
+    pub skipped: Vec<String>,
+    /// Migrations of a graph group (a Django app) the history never names: the project has not installed the app, as
+    /// with a test's own, or gives it a label other than its folder's name. Which of the two, migate cannot tell.
+    pub unknown: Vec<String>,
+}
+
+/// The migrations of `repo` the history does not hold after a run (`after`; `before` is what it held at the start).
+pub fn left_out(before: &[String], after: &[String], repo: &[Migration]) -> LeftOut {
+    let known = |group: &str| {
+        group.is_empty()
+            || after
+                .iter()
+                .any(|v| v.split_once('/').is_none_or(|(g, _)| g == group))
+    };
+    // This run recorded the migration's name under another app: the app's label differs from its folder's name.
+    let relabelled = |m: &Migration| {
+        after.iter().any(|v| {
+            v.split_once('/').is_some_and(|(_, name)| name == m.version) && !before.contains(v)
+        })
+    };
+    let mut out = LeftOut::default();
+    for m in repo {
+        if after.iter().any(|v| records(v, m)) {
+            continue;
+        }
+        if known(&m.group) {
+            out.skipped.push(m.id.clone());
+        } else if !relabelled(m) {
+            out.unknown.push(m.id.clone());
+        }
+    }
+    out
+}
+
 /// Every difference between what production ran (`applied`, as its history table stores it), the repository's
 /// migrations and the ledger the releases wrote.
 pub fn compare(applied: &[String], repo: &[Migration], ledger: &Ledger) -> Vec<Finding> {
@@ -147,6 +185,55 @@ mod tests {
             rules(&compare(&ran(&["20260101"]), &repo, &both)),
             [("MG012", "20260102_total")]
         );
+    }
+
+    #[test]
+    fn a_migration_the_history_does_not_hold_was_left_out() {
+        let repo = [
+            Migration::linear("20260101_orders", "20260101"),
+            Migration::linear("20260102_total", "20260102"),
+        ];
+        let ran = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // By version (Rails) or by full name (Prisma); an empty history holds none.
+        for all in [
+            ["20260101", "20260102"],
+            ["20260101_orders", "20260102_total"],
+        ] {
+            assert_eq!(left_out(&[], &ran(&all), &repo), LeftOut::default());
+        }
+        assert_eq!(
+            left_out(&[], &ran(&["20260101"]), &repo).skipped,
+            ["20260102_total"]
+        );
+        assert_eq!(left_out(&[], &[], &repo).skipped.len(), 2);
+    }
+
+    #[test]
+    fn an_app_the_history_never_names_is_unknown_not_skipped() {
+        let app = |group: &str, version: &str| Migration {
+            id: format!("{group}.{version}"),
+            version: version.into(),
+            group: group.into(),
+            parents: Vec::new(),
+        };
+        let ran = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let repo = [app("shop", "0001_initial"), app("shop", "0002_more")];
+        // Installed: a missing migration was skipped.
+        let left = left_out(
+            &[],
+            &ran(&["auth/0001_initial", "shop/0001_initial"]),
+            &repo,
+        );
+        assert_eq!(left.skipped, ["shop.0002_more"]);
+        assert!(left.unknown.is_empty(), "{left:?}");
+        // Never named. Another app's migration of the same name, there before the run, says nothing about this one.
+        let before = ran(&["auth/0001_initial"]);
+        let left = left_out(&before, &before, &repo);
+        assert!(left.skipped.is_empty(), "{left:?}");
+        assert_eq!(left.unknown, ["shop.0001_initial", "shop.0002_more"]);
+        // Recorded by this run under the app's own label, `store`.
+        let after = ran(&["auth/0001_initial", "store/0001_initial", "store/0002_more"]);
+        assert_eq!(left_out(&before, &after, &repo), LeftOut::default());
     }
 
     #[test]

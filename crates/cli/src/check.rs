@@ -509,6 +509,7 @@ pub fn rehearse(args: &RehearseArgs) -> Outcome {
     });
     match settings(&args.common, None).and_then(|s| run_rehearse(&s).map(|r| (s, r))) {
         Ok((s, (mut findings, files, r))) => {
+            let not_checked = r.not_checked.as_deref().map(redact);
             for f in &mut findings {
                 f.object = redact(&f.object);
                 f.message = redact(&f.message);
@@ -527,13 +528,18 @@ pub fn rehearse(args: &RehearseArgs) -> Outcome {
                 base: "production (a copy)",
                 checked: r.applied.len(),
                 sandbox: Some(&sandbox),
-                not_checked: None,
+                not_checked: not_checked.as_deref(),
                 files: &files,
                 ledger: &s.ledger,
             };
+            if let Some(e) = &not_checked {
+                eprintln!("migate: could not rehearse: {e}");
+            }
             emit(&output::render(args.format, &findings, &cx));
             if findings.iter().any(|f| f.severity == Severity::Error) {
                 Outcome::Errors
+            } else if not_checked.is_some() {
+                Outcome::CouldNotCheck
             } else {
                 Outcome::Clean
             }

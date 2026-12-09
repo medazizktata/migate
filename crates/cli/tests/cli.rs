@@ -1102,6 +1102,184 @@ fn sandbox_refuses_a_database_with_no_migration_history() {
     );
 }
 
+/// `APPLY`, but it leaves `name` out and still exits 0.
+fn apply_skipping(name: &str) -> String {
+    let all = "if f.name not in done:";
+    assert!(APPLY.contains(all));
+    APPLY.replace(
+        all,
+        &format!("if f.name not in done and f.name != \"{name}\":"),
+    )
+}
+
+#[test]
+fn a_head_migration_the_tool_left_out_is_not_a_pass() {
+    // The command exits 0 without running the change: nothing about it was checked.
+    for config in [
+        SANDBOX_TOML.to_string(),
+        SANDBOX_TOML.replace("test = \"python3 old_app.py\"\n", ""),
+    ] {
+        let r = sandbox_repo(&config, "ALTER TABLE users DROP COLUMN legacy;");
+        r.write("apply.py", &apply_skipping("0002_change.sql"));
+        r.commit("a migrate command that skips");
+        let (code, out, err) = sandbox_check(&r, &[]);
+        assert_eq!(code, 3, "{out}{err}");
+        assert!(
+            err.contains("MG804") && err.contains("0002_change.sql"),
+            "{err}"
+        );
+        assert!(!err.contains("0001_init.sql"), "that one ran: {err}");
+    }
+}
+
+#[test]
+fn a_base_migration_the_tool_left_out_is_not_a_pass() {
+    // Its history holds a row, so it is not empty; the database is still not the one the base version runs on.
+    let r = Repo::new();
+    r.write("migate.toml", SANDBOX_TOML);
+    r.write("apply.py", &apply_skipping("0002_posts.sql"));
+    r.write("old_app.py", OLD_APP);
+    r.write("migrations/0001_init.sql", INIT);
+    r.write(
+        "migrations/0002_posts.sql",
+        "CREATE TABLE posts (id INTEGER PRIMARY KEY);",
+    );
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        "migrations/0003_change.sql",
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    r.commit("change");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(
+        err.contains("MG804") && err.contains("0002_posts.sql"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_first_migration_the_tool_left_out_is_not_a_pass() {
+    let r = Repo::new();
+    r.write("migate.toml", SANDBOX_TOML);
+    r.write("apply.py", &apply_skipping("0001_first.sql"));
+    r.write("old_app.py", OLD_APP);
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        "migrations/0001_first.sql",
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY);",
+    );
+    r.commit("first migrations");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(
+        err.contains("MG804") && err.contains("0001_first.sql"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_tool_that_remembers_outside_the_database_does_not_pass_untested() {
+    // The seeded copy is migrated a second time for the tests. A tool that notes what it ran in the checkout skips
+    // that run, and the old version's tests then pass on a database without the change.
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    let remembering = APPLY.replace(
+        "if f.name not in done:",
+        "note = pathlib.Path(\".ran-\" + f.name)\n    if f.name not in done and not note.exists():\n        note.touch()",
+    );
+    r.write("apply.py", &remembering);
+    r.commit("a migrate command with its own memory");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(
+        err.contains("MG804") && err.contains("0002_change.sql"),
+        "{err}"
+    );
+    assert!(out.contains("MG210"), "the schema findings stand: {out}");
+}
+
+/// Applies a Django project's migrations without Django: each `#sql ...` line of `<app>/migrations/*.py`, recorded
+/// in django_migrations under the app's label, as Django records it. `apps.txt` lists `folder label`, the installed
+/// apps, and `skip.txt` the migrations to leave out.
+const DJANGO_APPLY: &str = r#"import os, pathlib, sqlite3
+c = sqlite3.connect(os.environ["D1_PATH"], isolation_level=None)
+c.execute("CREATE TABLE IF NOT EXISTS django_migrations (app TEXT, name TEXT)")
+c.execute("INSERT INTO django_migrations SELECT 'auth', '0001_initial' WHERE NOT EXISTS (SELECT 1 FROM django_migrations)")
+skip = pathlib.Path("skip.txt").read_text().split()
+for line in pathlib.Path("apps.txt").read_text().splitlines():
+    folder, label = line.split()
+    for f in sorted(pathlib.Path(folder, "migrations").glob("0*.py")):
+        row = (label, f.stem)
+        if f.stem in skip or c.execute("SELECT 1 FROM django_migrations WHERE app = ? AND name = ?", row).fetchone():
+            continue
+        for sql in f.read_text().splitlines():
+            if sql.startswith('#sql '):
+                c.execute(sql[5:])
+        c.execute("INSERT INTO django_migrations VALUES (?, ?)", row)
+"#;
+
+/// Checks a Django-shaped change adding `app`'s migration 0002_more, with `apps` installed and `skip` left out.
+fn django_check(apps: &str, skip: &str, app: &str) -> (i32, String, String) {
+    let r = Repo::new();
+    r.write(
+        "migate.toml",
+        "migrator = \"django\"\nbase = \"main\"\n[sandbox]\nmigrate = \"python3 apply.py\"\nenv = { D1_PATH = \"{db}\" }\n",
+    );
+    r.write("apply.py", DJANGO_APPLY);
+    r.write("apps.txt", apps);
+    r.write("skip.txt", skip);
+    for folder in ["shop", "testapp"] {
+        r.write(
+            &format!("{folder}/migrations/0001_initial.py"),
+            &format!(
+                "#sql CREATE TABLE {folder}_item (id INTEGER PRIMARY KEY)\nclass Migration:\n    dependencies = []\n"
+            ),
+        );
+    }
+    r.commit("init");
+    r.git(&["checkout", "-q", "-b", "pr"]);
+    r.write(
+        &format!("{app}/migrations/0002_more.py"),
+        &format!(
+            "#sql ALTER TABLE {app}_item ADD COLUMN note TEXT\nclass Migration:\n    dependencies = [(\"{app}\", \"0001_initial\")]\n"
+        ),
+    );
+    r.commit("change");
+    sandbox_check(&r, &[])
+}
+
+#[test]
+fn a_django_app_that_is_not_installed_is_said_and_a_skipped_migration_is_not_a_pass() {
+    // Installed, and its migration ran. `testapp` is in the repository but not installed, as test apps are: silence.
+    let (code, out, err) = django_check("shop shop\n", "", "shop");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("main.shop_item.note"), "it ran: {out}");
+    assert!(!out.contains("testapp"), "{out}");
+    // Installed, and the new migration was left out.
+    let (code, out, err) = django_check("shop shop\n", "0002_more", "shop");
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(
+        err.contains("MG804") && err.contains("shop.0002_more"),
+        "{err}"
+    );
+    // A change to an app that is not installed: Django never runs it here, and the report says so.
+    let (code, out, err) = django_check("shop shop\n", "", "testapp");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("warning MG801  testapp.0002_more") && out.contains("not checked"),
+        "{out}"
+    );
+    // An app whose label is not its folder's name: its new migration ran, under the label.
+    let (code, out, err) = django_check("shop store\n", "", "shop");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("main.shop_item.note") && !out.contains("warning MG801"),
+        "{out}"
+    );
+}
+
 #[test]
 fn sandbox_leaves_no_worktree_behind() {
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
@@ -3941,7 +4119,8 @@ fn supabase_drop_of_a_column_its_generated_types_list_says_where_to_look() {
 
 #[test]
 fn drizzle_on_postgres_keeps_its_history_in_its_own_schema() {
-    // Like drizzle-kit on Postgres: applied migrations are recorded in drizzle.__drizzle_migrations.
+    // Like drizzle-kit on Postgres: applied migrations are recorded in drizzle.__drizzle_migrations, each under its
+    // journal time.
     let apply = r#"set -e
 q() { psql -X -q -v ON_ERROR_STOP=1 -d "$DATABASE_URL" "$@"; }
 q -c "create schema if not exists drizzle" -c "create table if not exists drizzle.__drizzle_migrations (id serial primary key, hash text unique, created_at bigint)"
@@ -3950,7 +4129,7 @@ for f in drizzle/*.sql; do
   i=$((i + 1)); n=$(basename "$f")
   [ -n "$(psql -X -A -t -d "$DATABASE_URL" -c "select 1 from drizzle.__drizzle_migrations where hash = '$n'")" ] && continue
   q -f "$f"
-  q -c "insert into drizzle.__drizzle_migrations (hash, created_at) values ('$n', 1700000000000 + $i)"
+  q -c "insert into drizzle.__drizzle_migrations (hash, created_at) values ('$n', 1700000000000 + ($i - 1) * 500000)"
 done
 "#;
     let journal = |entries: &str| {
@@ -5963,6 +6142,25 @@ fn rehearse_fails_a_migration_production_rows_break_and_still_removes_the_copy()
     );
     assert_eq!(copies(&url), "0");
     // The same migration on the copy's empty twin would pass: only production's rows break it.
+}
+
+#[test]
+fn a_rehearsal_whose_command_left_a_migration_out_is_not_a_pass() {
+    let (r, _prod, url) = rehearsal_repo("delete from users where email = 'a@x';", COPY);
+    r.write(
+        "apply.sh",
+        &PG_APPLY.replace("migrations/*.sql", "migrations/0001*.sql"),
+    );
+    r.commit("a migrate command that skips");
+    let out = r.migate(&["rehearse"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{text}{err}");
+    assert!(
+        err.contains("MG804") && err.contains("0002_change.sql"),
+        "{err}"
+    );
+    assert_eq!(copies(&url), "0");
 }
 
 #[test]

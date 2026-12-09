@@ -27,6 +27,13 @@ readback = "pnpm run readback"         # optional: the base version reads every 
 timeout = "60m"                        # optional, the default: past it the run is stopped and nothing is checked
 ```
 
+After each migrate run migate reads the tool's own history table and looks for every migration the checkout has. One
+that is missing was not run, whatever the command's exit code said, so the run exits 3 and names it (MG804), or 2 when
+it also found errors. The usual causes are a command that reads another folder, a filter, a tool that remembers what it
+ran outside the database, or a `history_query` that does not return each migration's version or name. A Django app the
+history never names is taken as not installed (a test's own app): migate says so (MG801) only when the change adds a
+migration to it.
+
 ## Cloudflare D1
 
 For Cloudflare D1, migate runs `wrangler d1 migrations apply --local` into its own folder and finds the database

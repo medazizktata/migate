@@ -45,6 +45,8 @@ One document per run, named by its date.
 | 14 | 2026-11-23 | Static checks over eight open-source projects' migration history | `2026-11-23-static-history-sweep.md` |
 | 15 | 2026-11-24 | documenso with its own test suite: the primary check on outside code | `2026-11-24-documenso-own-tests.md` |
 | 16 | 2026-11-24 | Payload on PostgreSQL, the last bundled migrator not yet run on it | `2026-11-24-payload-on-postgres.md` |
+| 17 | 2026-12-09 | A Drizzle project that pins pnpm | `2026-12-09-drizzle-pnpm-pinned.md` |
+| 18 | 2026-12-09 | A migration the tool leaves out, and what real tools record | `2026-12-09-left-out-migrations.md` |
 
 ## Not covered yet
 

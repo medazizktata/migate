@@ -131,6 +131,8 @@ pub trait Database {
     fn snapshot(&self) -> Result<Snapshot, String>;
     /// How many rows `sql` returns (the migrator's history query).
     fn count_rows(&self, sql: &str) -> Result<usize, String>;
+    /// The first column of `sql`'s rows as text, without NULLs (the migrator's history query: what ran, by name).
+    fn first_column(&self, sql: &str) -> Result<Vec<String>, String>;
     /// Every table's row count, by `namespace.table`.
     fn row_counts(&self) -> Result<BTreeMap<String, u64>, String>;
     /// Every column's count of non-NULL values, by `namespace.table.column`: what a migration can blank without losing
