@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use clap::Args;
 use migate_core::ledger::{self, Ledger};
 use migate_core::order::OutOfOrder;
+use migate_core::rules::rule;
 use migate_core::{Finding, Severity, order};
 use migate_migrators::Migrator;
 
@@ -37,8 +38,8 @@ pub struct CheckArgs {
     /// The branch the pull request merges into; its ledger is the append-only reference [default: origin/main]
     #[arg(long)]
     pub base: Option<String>,
-    /// Fail (exit 2) on anything not checked: no `[sandbox]`, no ledger, tests not run, no rows, another engine version
-    /// than production's (or `strict = true` in migate.toml)
+    /// Fail (exit 2) on anything not checked (no `[sandbox]`, no ledger, tests not run, no rows, another engine version
+    /// than production's) and on lock, table-rewrite and dropped-index warnings (or `strict = true` in migate.toml)
     #[arg(long)]
     pub strict: bool,
     /// Output format
@@ -635,12 +636,15 @@ fn base_ledger_path(s: &Settings, rev: &str) -> Result<String, String> {
 }
 
 /// `--strict`: whatever was not checked fails the gate, since exit 0 must mean "checked and safe". The not-checked
-/// findings (MG801, MG806, the tests not run) become errors, and a check with no `[sandbox]` gets one.
+/// findings (MG801, MG806, the tests not run) become errors, and a check with no `[sandbox]` gets one. So do the
+/// warnings of a lock, a rewrite or a dropped index, unless a contract marker accepted them (a note by then).
 fn strict(findings: &mut Vec<Finding>, no_sandbox: bool) {
     for f in findings.iter_mut() {
         let unchecked = matches!(f.rule, "MG801" | "MG806")
             || (f.rule == "MG810" && f.severity == Severity::Note);
-        if unchecked && f.severity != Severity::Error {
+        let locks = f.severity == Severity::Warning
+            && (f.rule == "MG402" || rule(f.rule).is_some_and(|r| r.axes == "L"));
+        if (unchecked || locks) && f.severity != Severity::Error {
             f.severity = Severity::Error;
             f.message = format!("{} (--strict)", f.message);
         }
@@ -795,4 +799,28 @@ fn run_record(args: &RecordArgs, s: &Settings) -> Result<Outcome, String> {
 fn emit(text: &str) {
     use std::io::Write;
     let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_promotes_lock_and_index_warnings_and_nothing_else_checked() {
+        let after = |rule, severity| {
+            let mut f = vec![Finding::new(rule, severity, "public.users", "x")];
+            strict(&mut f, false);
+            f[0].severity
+        };
+        for rule in [
+            "MG206", "MG208", "MG402", "MG411", "MG412", "MG413", "MG414",
+        ] {
+            assert_eq!(after(rule, Severity::Warning), Severity::Error, "{rule}");
+            // A note is a finding a marker accepted, or one with no cost.
+            assert_eq!(after(rule, Severity::Note), Severity::Note, "{rule}");
+        }
+        for rule in ["MG004", "MG216", "MG701", "MG814", "MG820"] {
+            assert_eq!(after(rule, Severity::Warning), Severity::Warning, "{rule}");
+        }
+    }
 }

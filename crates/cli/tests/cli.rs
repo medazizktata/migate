@@ -1425,6 +1425,74 @@ fn dropping_an_index_the_old_code_hints_is_an_error_and_an_unserved_one_a_warnin
 }
 
 #[test]
+fn strict_fails_a_dropped_index_nothing_replaces_unless_accepted() {
+    let first = format!("{INIT}\nCREATE INDEX users_email ON users(email);");
+    let check = |drop: &str| {
+        let config = untested().replace("[sandbox]", "strict = true\n[sandbox]");
+        sandbox_check(
+            &sandbox_repo_full(&config, OLD_APP_WITHOUT_LEGACY, &first, drop),
+            &[],
+        )
+        .1
+    };
+    let out = check("DROP INDEX users_email;");
+    assert!(
+        out.contains("error   MG402  main.users.users_email") && out.contains("(--strict)"),
+        "{out}"
+    );
+    // Reviewed and accepted with a reason, or served by a wider index: a note, strict or not.
+    for drop in [
+        "-- migate: contract drop-index users.users_email -- no query filters by email since v42\nDROP INDEX users_email;",
+        "CREATE INDEX users_email_id ON users(email, id);\nDROP INDEX users_email;",
+    ] {
+        let out = check(drop);
+        assert!(
+            out.contains("note    MG402  main.users.users_email"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn postgres_strict_fails_on_locks_and_rewrites() {
+    let check = |change: &str, args: &[&str]| {
+        let r = pg_grants_repo(change);
+        r.record("wrangler-d1", &["0001_init.sql"]);
+        r.git(&["branch", "-f", "main", "pr~1"]);
+        let out = r.migate(&[&["check"], args].concat());
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let index = "create index users_email on users (email);";
+    let found = |out: &str, level: &str, rule: &str| {
+        out.lines()
+            .any(|l| l.starts_with(level) && l.contains(rule) && l.contains("public.users"))
+    };
+    for (rule, change) in [
+        ("MG411", "alter table users add column nickname text;"),
+        ("MG414", index),
+        (
+            "MG412",
+            "set lock_timeout = '5s';\nalter table users add column seen timestamptz default clock_timestamp();",
+        ),
+        (
+            "MG206",
+            "set lock_timeout = '5s';\nalter table users alter column id type bigint;",
+        ),
+    ] {
+        let plain = check(change, &[]);
+        assert!(found(&plain, "warning", rule), "{rule}: {plain}");
+        let strict = check(change, &["--strict"]);
+        assert!(found(&strict, "error", rule), "{rule}: {strict}");
+    }
+    // The reviewer's reason accepts it, strict or not.
+    let accepted = format!(
+        "set lock_timeout = '5s';\n-- migate: contract MG414 public.users -- 200 rows, built in a moment\n{index}"
+    );
+    let out = check(&accepted, &["--strict"]);
+    assert!(found(&out, "note", "MG414"), "{out}");
+}
+
+#[test]
 fn renaming_a_column_the_old_code_still_uses_is_an_error() {
     // Buildkite, 2026: a rename with the safety override added, while the running code used the old name.
     let rename = "-- migate: contract drop-column users.legacy -- renamed, safe\nALTER TABLE users RENAME COLUMN legacy TO archived;";

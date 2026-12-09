@@ -95,7 +95,7 @@ test = "pnpm test"                         # the base version's tests, run again
 ```
 
 Exit codes: 0 clean, 2 errors found, 3 could not check. Exit 0 allows warnings and "not checked" notes; `--strict`
-makes anything not checked exit 2. `--format json` or `--format sarif` for machines.
+makes anything not checked exit 2, and the warnings about locks, table rewrites and dropped indexes too. `--format json` or `--format sarif` for machines.
 
 ## Documentation
 

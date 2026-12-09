@@ -15,6 +15,14 @@ The finding stays in the report as a note. A marker with no reason, one that mat
 several objects (`users.legacy` when two schemas each drop one: write `public.users.legacy`) is an error (MG901), and
 nothing accepts a failing old-version test.
 
+Under `--strict`, the same marker accepts a lock, a table rewrite or a dropped index you reviewed; the object is the
+one the finding names:
+
+```sql
+-- migate: contract MG414 public.users -- 200 rows, built in a moment
+create index users_email on users (email);
+```
+
 ## Triggers
 
 Triggers a migration adds or changes, disabling one included, are always errors (MG503, MG504): nothing migate can see

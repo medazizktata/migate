@@ -261,7 +261,8 @@ a limit to plan around, not a promise; the tracker holds the full list and the f
 
 - **Exit 0 is not "checked and safe" by default.** Warnings exit 0, and so does a check that had nothing to look at
   (no `[sandbox]`, no ledger, no row in any table), each now named by an MG801 note. `--strict` (or `strict = true`)
-  makes every such case exit 2.
+  makes the second exit 2, and of the warnings those about locks, table rewrites and dropped indexes (MG206, MG208,
+  MG402, MG411 to MG414). Other warnings still exit 0, findings imported from Squawk (MG820) included.
 - **Lost data needs rows.** The lost-row, lost-value and overwritten-value checks read what `seed` and the base tests
   wrote; a suite that deletes its own rows leaves none, which an MG801 note says. `migate rehearse` runs on
   production's own rows, without the overwritten-value check.

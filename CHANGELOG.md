@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`--strict` (or `strict = true`) now also fails (exit 2) on the warnings about locks, table rewrites and dropped
+  indexes:** MG206, MG208, MG402, MG411, MG412, MG413 and MG414. They exited 0. A gate that uses `--strict` can turn
+  red on a change it passed before: set a lock timeout, build the index concurrently, or accept the finding with a
+  contract marker and its reason. Without `--strict` nothing changes.
 - **Projects that pin pnpm or yarn under `devEngines`** can run the bundled Drizzle, Prisma, Payload and Wrangler
   commands, and the install `migate init` writes: npm refused the `npx` in them (`EBADDEVENGINES`), so a first check
   exited 3. A `setup` line an earlier `migate init` wrote needs `--force` added after `npx --yes`.
