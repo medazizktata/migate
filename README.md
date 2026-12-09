@@ -29,6 +29,9 @@ It works on SQLite projects (Cloudflare D1's local mode included), on PostgreSQL
 server, and on MySQL projects, with a throwaway server in a container. [`docs/product.md`](docs/product.md) marks
 what is built and what is planned.
 
+**Using migate? [Tell us](https://github.com/medazizktata/migate/issues/new?title=Using%20migate%3A%20%3Cyour%20team%20or%20project%3E&body=Everything%20here%20is%20public%20and%20optional.%0A%0A-%20Migration%20tool%20and%20database%3A%0A-%20Where%20it%20runs%20%28CI%2C%20locally%29%3A%0A-%20What%20it%20caught%2C%20missed%20or%20got%20wrong%3A%0A).** migate
+reports nothing back, so a public GitHub issue is the only way we learn who uses it and what it caught or got wrong.
+
 ## Install
 
 With Homebrew, on macOS or Linux (the tap once per machine; `brew install medazizktata/migate/migate` does both):
