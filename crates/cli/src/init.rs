@@ -570,7 +570,7 @@ fn setup_of(root: &std::path::Path, files: &[String]) -> Option<String> {
         }
     };
     Some(match pinned.or_else(from_lockfile) {
-        Some(v) => format!("npx --yes {tool}@{v}{}", &command[tool.len()..]),
+        Some(v) => format!("npx --yes --force {tool}@{v}{}", &command[tool.len()..]),
         None => (*command).to_string(),
     })
 }

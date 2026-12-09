@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Projects that pin pnpm or yarn under `devEngines`** can run the bundled Drizzle, Prisma, Payload and Wrangler
+  commands, and the install `migate init` writes: npm refused the `npx` in them (`EBADDEVENGINES`), so a first check
+  exited 3. A `setup` line an earlier `migate init` wrote needs `--force` added after `npx --yes`.
+
 ## v0.2.0 (2026-12-05)
 
 - **`required_version` in `migate.toml`** (`">=0.2"`, `">=0.2, <0.4"`): any other migate exits 3 and says which version

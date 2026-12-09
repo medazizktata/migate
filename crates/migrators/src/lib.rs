@@ -1657,11 +1657,11 @@ mod tests {
     }
 
     #[test]
-    fn bundled_node_commands_never_download_packages() {
+    fn bundled_node_commands_never_download_packages_and_run_under_any_package_manager() {
         for m in bundled().unwrap() {
             if m.migrate.command.contains("npx ") {
                 assert!(
-                    m.migrate.command.contains("npx --no "),
+                    m.migrate.command.contains("npx --no --force "),
                     "{}: {}",
                     m.id,
                     m.migrate.command

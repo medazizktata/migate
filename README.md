@@ -57,6 +57,8 @@ npm install --save-dev @medazizktata/migate
 npx migate check
 ```
 
+With pnpm: `pnpm add --save-dev @medazizktata/migate`, then `pnpm exec migate check`.
+
 Each [release](https://github.com/medazizktata/migate/releases) carries binaries for macOS (Apple silicon, Intel) and
 Linux (x86_64, arm64; static), each with its checksum. From a clone, with Rust 1.89 or newer,
 `cargo install --locked --path crates/cli` puts `migate` in `~/.cargo/bin`.

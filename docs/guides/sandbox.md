@@ -41,7 +41,7 @@ test = "pnpm test"
 
 That is for Wrangler's own SQL migrations. An app whose ORM writes the migrations (Payload, Drizzle) and runs them on
 D1 names its ORM's migrator instead, and usually its own migrate script: the bundled Payload command,
-`npx --no payload migrate` at the repository root, finds nothing in a monorepo where Payload is installed in one app.
+`npx --no --force payload migrate` at the repository root, finds nothing in a monorepo where Payload is installed in one app.
 This set-up ran on such an app (Payload on D1, pnpm workspaces):
 
 ```toml
@@ -215,4 +215,6 @@ run:
   names; Rails' in-memory column list itself still needs the pre-boot mode, not built, and MG212 stays the main check
   on a dropped column.
 
-Migrate commands that use `npx` never download a package the project does not have.
+The bundled migrate commands that use `npx` never download a package the project does not have (`--no`). `--force` is
+there because npm refuses every `npx` call in a project whose `devEngines` names another package manager, such as pnpm;
+it does not turn the download back on.

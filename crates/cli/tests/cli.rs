@@ -5320,6 +5320,38 @@ fn a_migrate_command_that_cannot_run_is_reported_as_itself() {
 }
 
 #[test]
+fn the_bundled_npx_command_runs_in_a_project_that_pins_pnpm() {
+    // npm 10.9 and later refuse every npx call (EBADDEVENGINES) where devEngines names another package manager, as
+    // `pnpm init` writes it. A stand-in for Wrangler: `npx` itself is the real one, and downloads nothing.
+    let config = "migrator = \"wrangler-d1\"\nbase = \"main\"\n[sandbox]\ndatabase_name = \"app\"\nsetup = \"sh install.sh\"\n";
+    let r = sandbox_repo(config, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    r.write(
+        "package.json",
+        r#"{"name": "app", "version": "1.0.0", "devEngines": {"packageManager": {"name": "pnpm", "onFail": "error"}}}"#,
+    );
+    // Like Wrangler, it writes where --persist-to (its last argument) says.
+    r.write(
+        "wrangler.sh",
+        "#!/bin/sh\nfor dir; do :; done\ndir=$dir/v3/d1/miniflare-D1DatabaseObject\nmkdir -p \"$dir\" && D1_PATH=$dir/app.sqlite exec python3 apply.py\n",
+    );
+    r.write(
+        "install.sh",
+        "mkdir -p node_modules/.bin && cp wrangler.sh node_modules/.bin/wrangler && chmod +x node_modules/.bin/wrangler\n",
+    );
+    r.write(".gitignore", "node_modules\n");
+    r.commit("pnpm");
+    r.git(&["branch", "-f", "main", "pr"]);
+    r.write(
+        "migrations/0003_more.sql",
+        "ALTER TABLE users ADD COLUMN age INTEGER;",
+    );
+    r.commit("more");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("main.users.age"), "the migration ran: {out}");
+}
+
+#[test]
 fn a_base_migrate_that_fails_once_is_retried() {
     // Fails the first time only, as a dropped connection does, then applies normally.
     let flaky = SANDBOX_TOML.replace(
@@ -7173,7 +7205,7 @@ fn init_runs_the_package_manager_the_project_pins_or_its_lockfile_needs() {
     assert_eq!(code, 0, "{err}");
     assert!(
         r.read("migate.toml")
-            .contains("setup = \"npx --yes pnpm@8 install --frozen-lockfile\""),
+            .contains("setup = \"npx --yes --force pnpm@8 install --frozen-lockfile\""),
         "{}",
         r.read("migate.toml")
     );
@@ -7187,7 +7219,7 @@ fn init_runs_the_package_manager_the_project_pins_or_its_lockfile_needs() {
     assert_eq!(code, 0, "{err}");
     assert!(
         r.read("migate.toml")
-            .contains("setup = \"npx --yes pnpm@9.15.4 install --frozen-lockfile\""),
+            .contains("setup = \"npx --yes --force pnpm@9.15.4 install --frozen-lockfile\""),
         "{}",
         r.read("migate.toml")
     );
