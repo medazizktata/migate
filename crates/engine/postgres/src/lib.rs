@@ -1527,8 +1527,8 @@ fn watch_locks_sql() -> String {
          select t.name, tg_tag, l.mode, current_setting('lock_timeout'), current_setting('statement_timeout') \
          from pg_locks l join migate_watch.tables t on t.oid = l.relation \
          where l.pid = pg_backend_pid() and l.locktype = 'relation' and l.granted \
-         and not (l.relation::text || ' ' || l.mode = any (string_to_array(current_setting('migate.held', true), \
-         ','))); end $$; \
+         and (l.relation::text || ' ' || l.mode) not in (select unnest(string_to_array( \
+         current_setting('migate.held', true), ','))); end $$; \
          create event trigger migate_watch_start on ddl_command_start execute procedure migate_watch.start(); \
          create event trigger migate_watch_end on ddl_command_end execute procedure migate_watch.finish();"
     )

@@ -7,6 +7,8 @@
   running the change, at the base or at HEAD, gave exit 0 with nothing said. A `history_query` must return each
   migration's version or name. For a Django app the history never names (not installed), an added migration is an MG801
   warning.
+- **A large migration no longer takes minutes on PostgreSQL.** Recording which locks each statement took slowed down
+  with every table one transaction touched: 800 new tables in one migration took 208 s, now 5 s, with the same report.
 - **`--strict` (or `strict = true`) now also fails (exit 2) on the warnings about locks, table rewrites and dropped
   indexes:** MG206, MG208, MG402, MG411, MG412, MG413 and MG414. They exited 0. A gate that uses `--strict` can turn
   red on a change it passed before: set a lock timeout, build the index concurrently, or accept the finding with a
