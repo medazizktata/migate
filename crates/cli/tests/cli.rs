@@ -6371,6 +6371,25 @@ fn postgres_a_prepared_statement_naming_a_dropped_column_is_mg814_error() {
 }
 
 #[test]
+fn postgres_a_bulk_insert_of_over_100_values_is_planned_again() {
+    let rows = vec!["('a@b.c', 'x')"; 120].join(", ");
+    let app = format!(
+        "psql -X -q -v ON_ERROR_STOP=1 -d \"$DATABASE_URL\" -c \"insert into users (email, legacy) values {rows}\"\n"
+    );
+    let r = pg_repo_app(&app, "create table audit (id serial primary key);");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG814"), "{out}");
+    // Still planned, not skipped: the same insert fails once its column is gone.
+    let r = pg_repo_app(&app, "alter table users drop column legacy;");
+    let (_, out, err) = sandbox_check(&r, &[]);
+    assert!(
+        out.contains("error   MG814") && out.contains("column \"legacy\""),
+        "{out}{err}"
+    );
+}
+
+#[test]
 fn a_run_past_its_time_limit_still_prints_its_json_and_sarif() {
     // A CI step that reads the machine output must not get an empty file when the run is stopped.
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");

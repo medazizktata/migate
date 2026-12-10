@@ -1194,9 +1194,13 @@ impl engine::Database for Db<'_> {
             .map(|q| q.trim().trim_end_matches(';').to_string())
             .filter(|q| !q.is_empty())
             .map(|q| {
-                let params = (1..=100)
-                    .rev()
-                    .find(|n| q.contains(&format!("${n}")))
+                // PostgreSQL takes at most 65,535; a larger number is part of a name.
+                let params = q
+                    .split('$')
+                    .skip(1)
+                    .filter_map(|s| s.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+                    .filter(|n| *n <= 65_535)
+                    .max()
                     .unwrap_or(0);
                 (q, params)
             })
