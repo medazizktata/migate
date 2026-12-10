@@ -216,6 +216,7 @@ planned before large-database support is claimed.
   becomes a fixture.
 - **It stays fast enough:** up to three runs of the old version's tests per live version (on its own database first,
   after the migration, and on the database with its tables dropped, so a run that never used the database is caught).
+  A failure before or after the migration adds one run, to tell a flaky test from a break.
   Measured at 3.5 to 6 minutes on a real Payload app whose integration suite takes about 97 s, seconds on small apps;
   the schema check is under a second. Cutting the two calibration runs is open work.
 - **People keep it on:** adoption, and how often teams disable a rule, once it is public.

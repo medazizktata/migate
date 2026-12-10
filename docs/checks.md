@@ -9,8 +9,14 @@ for one).
 ## The old version's tests
 
 The old version's tests are the primary check, and the schema rules still decide on their own: passing tests do not
-clear a schema error, since a suite that only reads a table cannot vouch for a trigger that rejects writes to it. A
-constraint on a column the same change adds, empty in every existing row after the migration, is a note.
+clear a schema error, since a suite that only reads a table cannot vouch for a trigger that rejects writes to it.
+
+A failure counts when it happens twice: migate puts the migrated database back as it was and runs the tests once more.
+If they pass then, MG810 is a warning that shows the first failure, since the same tests on the same database gave two
+answers. If the database cannot be copied (on PostgreSQL, one another session still uses), there is no second run and
+one failure is an error.
+
+A constraint on a column the same change adds, empty in every existing row after the migration, is a note.
 
 ## Columns the running app still uses
 

@@ -20,8 +20,9 @@ pass_env = ["NODE_OPTIONS"]            # optional: your shell's variables to pas
                                        # the system's (PATH, HOME, locale) and language managers' (tools.toml)
 setup = "pnpm install --frozen-lockfile"   # run in each checkout first
 seed = "pnpm run seed"                 # optional: rows, so a migration that loses rows or values is caught
-test = "pnpm test"                     # the base version's tests: run on base's own database, at head, and on an
-                                       # emptied copy, so a run that never used the database is "not checked"
+test = "pnpm test"                     # the base version's tests: run on base's own database, at head (again if they
+                                       # fail there), and on an emptied copy, so a run that never used the database
+                                       # is "not checked"
 readback = "pnpm run readback"         # optional: the base version reads every row the head version's tests wrote,
                                        # as after a rollback (MG812); load each row with the old code's models
 timeout = "60m"                        # optional, the default: past it the run is stopped and nothing is checked

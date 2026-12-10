@@ -428,7 +428,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG810",
         name: "old-version-tests-fail",
-        description: "The base version's tests fail against the migrated database. The version still running in production would break when this deploys.",
+        description: "The base version's tests fail against the migrated database, twice in a row. The version still running in production would break when this deploys. A failure that passes when the same tests run again on the same database is a warning that shows it: a flaky test is not the migration's fault. Where the database cannot be copied there is no second run, and one failure is an error.",
         axes: "B",
     },
     Rule {

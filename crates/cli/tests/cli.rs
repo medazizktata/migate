@@ -4536,6 +4536,111 @@ fn a_base_suite_that_always_fails_is_still_refused_after_the_retry() {
     );
 }
 
+/// `old_app` after a line that makes its first run on the migrated database (the one with `nickname`) fail.
+fn flaky_at_head(old_app: &str) -> String {
+    format!(
+        r#"import os, pathlib, sqlite3, sys
+c = sqlite3.connect(os.environ["D1_PATH"])
+if any(x[1] == "nickname" for x in c.execute("PRAGMA table_info(users)")) and not os.path.exists(".flaked"):
+    pathlib.Path(".flaked").touch()
+    sys.exit("FAIL clock.test: expected 12:00:00, got 12:00:01")
+c.close()
+{old_app}"#
+    )
+}
+
+#[test]
+fn an_old_version_test_that_flakes_once_after_the_migration_is_a_warning() {
+    let r = sandbox_repo_with(
+        SANDBOX_TOML,
+        &flaky_at_head(OLD_APP),
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("warning MG810") && out.contains("FAIL clock.test"),
+        "the flake is named: {out}"
+    );
+}
+
+#[test]
+fn a_flake_before_tests_that_never_use_the_database_is_still_no_pass() {
+    let r = sandbox_repo_with(
+        SANDBOX_TOML,
+        &flaky_at_head("print('ok')"),
+        "ALTER TABLE users ADD COLUMN nickname TEXT;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 3, "{out}{err}");
+    assert!(err.contains("MG813"), "{out}{err}");
+}
+
+#[test]
+fn a_break_the_tests_own_clean_up_hides_fails_the_second_run_too() {
+    // The old app cannot read the row the migration rewrote; its tests delete every row on the way out, so a second
+    // run on what the first left would pass.
+    let app = r#"import os, sqlite3, sys
+c = sqlite3.connect(os.environ["D1_PATH"])
+kinds = [k for (k,) in c.execute("SELECT legacy FROM users")]
+c.execute("DELETE FROM users")
+c.commit()
+if "v2" in kinds:
+    sys.exit("FAIL users.test: unknown kind v2")
+"#;
+    let seeded = format!("{SANDBOX_TOML}seed = \"python3 seed.py\"\n");
+    let r = sandbox_repo_with(&seeded, app, "UPDATE users SET legacy = 'v2' WHERE id = 7;");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("error   MG810") && out.contains("unknown kind v2") && out.contains("twice"),
+        "{out}"
+    );
+}
+
+#[test]
+fn postgres_an_old_version_test_is_run_again_on_the_same_migrated_database() {
+    // The first run leaves a row, so a second one on the same rows would fail on the unique email.
+    let app = r#"has() { psql "$DATABASE_URL" -XAtqc "select 1 from pg_attribute where attrelid = 'users'::regclass and attname = 'nickname'"; }
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Xqc "insert into users (email) values ('a@b.c')" || exit 1
+if [ -n "$(has)" ] && [ ! -e .flaked ]; then touch .flaked; echo "FAIL clock.test"; exit 1; fi
+"#;
+    let repo = |second: &str| {
+        let r = pg_repo_from(
+            "create table users (id serial primary key, email text not null unique, legacy text);",
+            second,
+        );
+        r.git(&["checkout", "-q", "main"]);
+        r.write("old_app.sh", app);
+        r.commit("flaky tests");
+        r.git(&["checkout", "-q", "pr"]);
+        r.git(&["rebase", "-q", "main"]);
+        r
+    };
+    let (code, out, err) = sandbox_check(&repo("alter table users add column nickname text;"), &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("warning MG810") && out.contains("FAIL clock.test"),
+        "{out}{err}"
+    );
+
+    // A session the migrate command leaves open: PostgreSQL copies no database in use, so there is no same database
+    // to run on again, and one failure stays an error.
+    let r = repo("alter table users add column nickname text;");
+    let held = format!(
+        "{PG_APPLY}\nif [ -e migrations/0002_change.sql ]; then \
+         (psql \"$DATABASE_URL\" -Xqc 'select pg_sleep(60)' > /dev/null 2>&1 &); sleep 1; fi\n"
+    );
+    r.write("apply.sh", &held);
+    r.commit("a migrate command that leaves a session");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("error   MG810") && !out.contains("twice"),
+        "{out}{err}"
+    );
+}
+
 #[test]
 fn postgres_says_what_it_did_not_check() {
     // A row-level security policy is outside migate's schema model: the change is named as not checked, never silent.

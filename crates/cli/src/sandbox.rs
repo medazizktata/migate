@@ -758,10 +758,42 @@ pub fn run(
                 break 'head;
             }
             let recorded = db.count_rows(history)?;
-            // The head version's tests write the rows the readback reads: on the migrated database as it was.
-            let aside = cfg.readback.is_some() && set_aside(&*db);
+            // The second run below, and the head version's tests for the readback, need the migrated database as it was.
+            let mut aside = set_aside(&*db);
             eprintln!("migate: running the base version's tests against it");
-            let out = kept.save("head-test", sh(&vars(test), &base_dir, &env)?)?;
+            let mut out = kept.save("head-test", sh(&vars(test), &base_dir, &env)?)?;
+            let mut runs = "";
+            // A flaky test is not the migration's fault, so a failure is run once more. Only on an exact copy: on what
+            // the first run left, its own clean-up could hide a real break.
+            if !out.status.success() && aside {
+                eprintln!(
+                    "migate: they failed; running them once again on the same migrated database:\n{}",
+                    crate::check::redact(&tail(&out))
+                );
+                match db.put_back() {
+                    Ok(()) => {
+                        aside = cfg.readback.is_some() && set_aside(&*db);
+                        let again =
+                            kept.save("head-test-again", sh(&vars(test), &base_dir, &env)?)?;
+                        if again.status.success() {
+                            findings.push(Finding::new(
+                                "MG810",
+                                Severity::Warning,
+                                "base tests",
+                                format!(
+                                    "the version at {base} failed its tests on the migrated database once, then passed \
+                                     them on the same database: a flaky test, unless the new schema made a race worse. \
+                                     The first failure:\n{}",
+                                    tail(&out)
+                                ),
+                            ));
+                        }
+                        out = again;
+                        runs = ", twice";
+                    }
+                    Err(e) => eprintln!("migate: the migrated database cannot be put back: {e}"),
+                }
+            }
             if !out.status.success() {
                 findings.push(Finding::new(
                     "MG810",
@@ -769,7 +801,7 @@ pub fn run(
                     "base tests",
                     format!(
                         "the version at {base}, still serving traffic during the deploy, fails its tests on the migrated \
-                         database:\n{}",
+                         database{runs}:\n{}",
                         tail(&out)
                     ),
                 ));

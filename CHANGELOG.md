@@ -7,6 +7,10 @@
   running the change, at the base or at HEAD, gave exit 0 with nothing said. A `history_query` must return each
   migration's version or name. For a Django app the history never names (not installed), an added migration is an MG801
   warning.
+- **A flaky test of the old version no longer fails the change (MG810, exit 2 to 0).** When the old version's tests fail
+  on the migrated database, migate puts that database back as it was and runs them once more. Failing twice is the
+  error it was; passing the second time is a warning that shows the first failure, also with `--strict`. Where the
+  database cannot be copied there is no second run. A real break now takes one test run longer to report.
 - **No false MG814 on a statement with over 100 parameters** (an insert of many rows): migate gave it 100, and reported
   PostgreSQL's "wrong number of parameters" as a break.
 - **A large migration no longer takes minutes on PostgreSQL.** Recording which locks each statement took slowed down

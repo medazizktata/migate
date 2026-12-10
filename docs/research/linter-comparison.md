@@ -86,7 +86,8 @@ left out first, most of them for needing the `pg_search` extension.
    exits 2 on those, by design: passing tests do not soften a schema error.
 3. **It has false alarms of its own.** In v1.29 the 26 failures all come from the tests' clean-up of a table the app never
    uses. In 3 more releases (v1.119, v1.143, v1.145) a flaky test failed once on the new schema and MG810 blamed the
-   migration; run again alone, all three passed. In v1.119 that test had failed on the old schema too.
+   migration; run again alone, all three passed. In v1.119 that test had failed on the old schema too. Since this run
+   migate repeats a failed run itself and reports such a flake as a warning; these releases were not rerun with it.
 4. **It is cheap here:** 41 s to 5 min a release, median 100 s, with the dependencies already installed.
 
 ## What this does not show
