@@ -10,7 +10,8 @@ Two open-source TypeScript apps on PostgreSQL, release by release (`corpus/proje
 which changed the schema. For each, migate (at `17aa991`) compared the two schemas on a throwaway database, and Squawk
 2.74.0, with its default rules, read the files the release added.
 
-**This is migate's schema diff only, not its primary check.** No app's tests were run, so MG810 had nothing to say.
+**This first part is migate's schema diff only, not its primary check.** No app's tests were run, so MG810 had nothing
+to say. The primary check was then run on LobeChat's releases: see "The primary check, on LobeChat" below.
 
 A release counts as a **break** when the older release's own code runs a query the newer schema refuses, as it would
 while both versions serve traffic. An install that stops the app to upgrade is not affected. Neither project was found
@@ -63,11 +64,39 @@ v2.2, v2.2 to v2.3.
 Squawk flagged 8 of these with a compatibility rule, and one release migate rightly left alone (Documenso v1.8: two
 columns added and dropped between the same two releases).
 
+## The primary check, on LobeChat
+
+Date: 2026-12-10, migate at `bb2b784`. For each of LobeChat's 35 releases with a schema change: the older release's
+own database tests (146 to 2,339 of them, real queries through its data models), run by migate against the newer
+release's schema. Real Drizzle, PostgreSQL 18 with pgvector. Tests that fail on the older release's own database were
+left out first, most of them for needing the `pg_search` extension.
+
+| | Releases | The older tests |
+|---|---|---|
+| Breaks found by reading | 6 | fail on all 6 |
+| Flagged, no break found by reading | 6 | pass on 5, fail on 1 |
+| Flagged by neither tool | 22 | pass on all 22 |
+| Flagged by migate for a leftover file (a limit of the first replay) | 1 | pass; migate is clean with the real journal |
+
+1. **The primary check found no break that the linter had left alone.** On this project migate's schema errors and
+   Squawk's compatibility rules point at the same 12 releases, and the tests added none. A team that reads
+   those rules closely would have looked at every broken release.
+2. **What it adds is proof and fewer false alarms.** For each real break it names the query that fails: in v1.72 the older
+   version can no longer create a user. The tests passed on 5 of the 6 alarms with no break behind them. migate still
+   exits 2 on those, by design: passing tests do not soften a schema error.
+3. **It has false alarms of its own.** In v1.29 the 26 failures all come from the tests' clean-up of a table the app never
+   uses. In 3 more releases (v1.119, v1.143, v1.145) a flaky test failed once on the new schema and MG810 blamed the
+   migration; run again alone, all three passed. In v1.119 that test had failed on the old schema too.
+4. **It is cheap here:** 41 s to 5 min a release, median 100 s, with the dependencies already installed.
+
 ## What this does not show
 
-- **Breaks both tools missed.** Releases neither flagged were not read, so 14 is a floor and no recall is claimed.
-- **What the primary check adds.** Whether the older version's tests clear the false alarms, or find breaks no schema
-  shows, is the next measurement, and the one the product's case rests on.
+- **Breaks both tools missed.** Documenso's releases that neither flagged were not read or tested, so 14 is a floor.
+- **What the primary check adds elsewhere.** It was run on one project, and on its database layer only: not on its pages,
+  jobs or raw SQL outside the models. Documenso needs its whole app running; its breaks in v2.13 and v2.22 were caught
+  that way earlier (`docs/end-to-end-testing/2026-11-24-documenso-own-tests.md`), the rest were not run.
+- **Breaks no schema shows** (a trigger, a rewritten value, a permission): none turned up in these 35 releases, so this
+  says nothing about how well either tool finds them.
 - **Blind judgement.** The verdicts were made knowing both tools' output, by one reader. The two breaks run on a
   database are certain; "never used" rests on searching the code.
 - **Patch releases** between two `x.y.0` are merged into one step. Two projects are not a sample of all.
