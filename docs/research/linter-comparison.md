@@ -11,7 +11,8 @@ which changed the schema. For each, migate (at `17aa991`) compared the two schem
 2.74.0, with its default rules, read the files the release added.
 
 **This first part is migate's schema diff only, not its primary check.** No app's tests were run, so MG810 had nothing
-to say. The primary check was then run on LobeChat's releases: see "The primary check, on LobeChat" below.
+to say. The primary check was then run on LobeChat's releases and on some of Documenso's: see the two sections on it
+below.
 
 A release counts as a **break** when the older release's own code runs a query the newer schema refuses, as it would
 while both versions serve traffic. An install that stops the app to upgrade is not affected. Neither project was found
@@ -86,16 +87,54 @@ left out first, most of them for needing the `pg_search` extension.
    exits 2 on those, by design: passing tests do not soften a schema error.
 3. **It has false alarms of its own.** In v1.29 the 26 failures all come from the tests' clean-up of a table the app never
    uses. In 3 more releases (v1.119, v1.143, v1.145) a flaky test failed once on the new schema and MG810 blamed the
-   migration; run again alone, all three passed. In v1.119 that test had failed on the old schema too. Since this run
-   migate repeats a failed run itself and reports such a flake as a warning; these releases were not rerun with it.
+   migration; run again alone, all three passed. In v1.119 that test had failed on the old schema too. migate now
+   repeats a failed run itself (`861027d`). Rerun with that, the 6 breaks fail both times with the same counts, and
+   v1.119 flaked again for real: a warning and exit 0, where it was exit 2.
 4. **It is cheap here:** 41 s to 5 min a release, median 100 s, with the dependencies already installed.
+
+## The primary check, on Documenso
+
+Date: 2026-12-10, migate at `b93e401` with the repeat above, on a Linux box: each older release's own app, started on
+the sandbox, and those of its API tests that pass on its own schema. Its browser tests were not run, and releases
+before v1.11 have almost only those.
+
+| Release | Read as | The older tests | What broke |
+|---|---|---|---|
+| v1.11 to v1.12 | break | never ran: the migration itself failed (MG803) | rows the older app writes, see below |
+| v1.12 to v1.13 | break | fail twice | the older version cannot create an organisation |
+| v2.21 to v2.22 | break | fail twice | the same |
+
+**v1.12 is a bug no linter could have found.** Its migration gives a team an organisation only if the team is personal or
+a subscription covers it. With billing off, as on a self-hosted install, the app creates teams without one, and the
+migration stops on `null value in column "organisationId" of relation "OrganisationGroup"`. The rows that show it came
+from Documenso's own tests. Users met the same error in the same migration from the day after the release:
+[documenso#1880](https://github.com/documenso/documenso/issues/1880), 31 comments. Squawk flags the release, but reads
+only the file: nothing it says is about rows. migate's schema diff alone missed it too, since that replay had no rows.
+
+The runs also found a false alarm in migate, fixed in `8fa00e2`: an insert with over 100 values was an MG814 error.
+
+## Should passing tests soften a schema error?
+
+Asked because the tests passed on 5 of LobeChat's 6 alarms with no break behind them. **No:**
+
+1. **The tests cannot answer what most of those alarms ask.** v1.13 deletes every row of a table. v1.129 and v1.133 narrow
+   text columns, which fails on long values only production has. v1.23 and v1.143 drop tables and columns with their
+   data. Old tests passing says the older code still runs, not that the data may go.
+2. **A pass can hide a real break.** A required column was added to `api_keys` in LobeChat v1.132, a table the app
+   writes and its tests do not. All 504 tests passed, though the app could no longer create an API key. MG203 was the
+   only error.
+3. **That gap is ordinary.** Of the tables LobeChat's code inserts into, its tests left out 0 to 42% (median 20%, 14
+   releases). Documenso's API tests left out 17 of 44 (v2.11), 19 of 40 (v1.12) and 24 of 50 (v2.21).
+
+What would remove false alarms without that risk: 3 of the 12 are a changed `ON DELETE` action, which the schema alone
+shows to refuse nothing the older code writes.
 
 ## What this does not show
 
 - **Breaks both tools missed.** Documenso's releases that neither flagged were not read or tested, so 14 is a floor.
-- **What the primary check adds elsewhere.** It was run on one project, and on its database layer only: not on its pages,
-  jobs or raw SQL outside the models. Documenso needs its whole app running; its breaks in v2.13 and v2.22 were caught
-  that way earlier (`docs/end-to-end-testing/2026-11-24-documenso-own-tests.md`), the rest were not run.
+- **What the primary check adds elsewhere.** LobeChat's runs cover its database layer only: not its pages, jobs or raw
+  SQL outside the models. On Documenso three releases were run here, and v2.13's break was caught earlier
+  (`docs/end-to-end-testing/2026-11-24-documenso-own-tests.md`); the rest were not.
 - **Breaks no schema shows** (a trigger, a rewritten value, a permission): none turned up in these 35 releases, so this
   says nothing about how well either tool finds them.
 - **Blind judgement.** The verdicts were made knowing both tools' output, by one reader. The two breaks run on a
