@@ -102,7 +102,14 @@ before v1.11 have almost only those.
 |---|---|---|---|
 | v1.11 to v1.12 | break | never ran: the migration itself failed (MG803) | rows the older app writes, see below |
 | v1.12 to v1.13 | break | fail twice | the older version cannot create an organisation |
+| v1.13 to v2.0 | break | fail twice, all 124 | the same |
+| v2.8 to v2.9 | false alarm | pass, all 317 (3 after Playwright's own retry) | nothing: the one error is a changed `ON DELETE` (MG303) |
+| v2.11 to v2.12 | break | fail twice, 337 of 341 | the older version cannot create an organisation |
 | v2.21 to v2.22 | break | fail twice | the same |
+
+The runs agree with the reading on all six. In four of the five breaks the older version fails on the same mistake: a
+required column with no default, on a table it writes when it creates an organisation (`OrganisationClaim` three times,
+`OrganisationGlobalSettings` in v1.13). The schema diff reports those too (MG203).
 
 **v1.12 is a bug no linter could have found.** Its migration gives a team an organisation only if the team is personal or
 a subscription covers it. With billing off, as on a self-hosted install, the app creates teams without one, and the
@@ -133,7 +140,7 @@ shows to refuse nothing the older code writes.
 
 - **Breaks both tools missed.** Documenso's releases that neither flagged were not read or tested, so 14 is a floor.
 - **What the primary check adds elsewhere.** LobeChat's runs cover its database layer only: not its pages, jobs or raw
-  SQL outside the models. On Documenso three releases were run here, and v2.13's break was caught earlier
+  SQL outside the models. On Documenso six releases were run here, and v2.13's break was caught earlier
   (`docs/end-to-end-testing/2026-11-24-documenso-own-tests.md`); the rest were not.
 - **Breaks no schema shows** (a trigger, a rewritten value, a permission): none turned up in these 35 releases, so this
   says nothing about how well either tool finds them.
