@@ -204,6 +204,7 @@ pub fn check(args: &CheckArgs) -> Outcome {
             }
         }
         Err(e) => {
+            let e = redact(&e);
             eprintln!("migate: could not check: {e}");
             if let Some(report) = output::render_failure(args.format, &e) {
                 emit(&report);
@@ -594,7 +595,8 @@ fn run_rehearse(s: &Settings) -> Result<Rehearsal, String> {
     Ok((findings, files, rehearsed))
 }
 
-/// `text` with the credentials in any URL hidden: `postgres://user:secret@host` becomes `postgres://***@host`.
+/// `text` with credentials hidden: those of any URL (`postgres://user:secret@host` becomes `postgres://***@host`), and
+/// the value of any `password=`, `token=` and the like, as a URL's parameter, a connection string or a variable.
 pub(crate) fn redact(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -610,6 +612,48 @@ pub(crate) fn redact(text: &str) -> String {
                 rest = &tail[at..];
             }
             None => rest = tail,
+        }
+    }
+    out.push_str(rest);
+    redact_values(&out)
+}
+
+fn redact_values(text: &str) -> String {
+    const SECRET: [&str; 6] = ["password", "passwd", "pwd", "pass", "secret", "token"];
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('=') {
+        let (head, tail) = rest.split_at(i + 1);
+        out.push_str(head);
+        rest = tail;
+        let key = head[..i]
+            .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !SECRET.iter().any(|s| key.ends_with(s)) {
+            continue;
+        }
+        let end = match tail.chars().next() {
+            // A quoted value ends at its quote, not at one a backslash escapes.
+            Some(quote @ ('\'' | '"')) => {
+                let mut escaped = false;
+                tail.char_indices()
+                    .skip(1)
+                    .find(|(_, c)| {
+                        let closes = *c == quote && !escaped;
+                        escaped = *c == '\\' && !escaped;
+                        closes
+                    })
+                    .map_or(tail.len(), |(at, _)| at + 1)
+            }
+            _ => tail
+                .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\''))
+                .unwrap_or(tail.len()),
+        };
+        if end > 0 {
+            out.push_str("***");
+            rest = &tail[end..];
         }
     }
     out.push_str(rest);

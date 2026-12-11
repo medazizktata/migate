@@ -2212,6 +2212,40 @@ fn a_url_a_command_prints_reaches_no_report_with_its_password() {
 }
 
 #[test]
+fn a_password_a_command_prints_as_a_parameter_reaches_no_report() {
+    const SECRET: &str = "hunter2-not-real";
+    for printed in [
+        format!("postgres://db.example/app?user=u&password={SECRET}&sslmode=require"),
+        format!("host=db.example password={SECRET} dbname=app"),
+        format!("host=db.example password='{SECRET} and more' dbname=app"),
+        format!("PGPASSWORD={SECRET}"),
+        format!("libsql://db.example?authToken={SECRET}"),
+    ] {
+        let shout = format!("echo \"{printed}\" >&2; exit 1");
+        let r = sandbox_repo(
+            &SANDBOX_TOML.replace("python3 old_app.py", "sh shout.sh"),
+            "ALTER TABLE users ADD COLUMN nickname TEXT;",
+        );
+        new_on_main(&r, "shout.sh", &shout);
+        for args in [vec!["check"], vec!["history", "--history-command", &shout]] {
+            for format in ["text", "json", "sarif"] {
+                let out = r.migate(&[&args[..], &["--format", format]].concat());
+                let all = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                assert_eq!(out.status.code(), Some(3), "{args:?} {format}: {all}");
+                assert!(
+                    all.contains("=***") && !all.contains(SECRET) && !all.contains("and more"),
+                    "{args:?} {format}: {all}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_live_runs_folder_is_kept_whatever_the_kill_command_says() {
     let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
     let own_tmp = std::env::temp_dir().join(format!("migate-alive-test-{}", std::process::id()));
@@ -2543,6 +2577,15 @@ fn on_main(r: &Repo, message: &str) {
     r.git(&["checkout", "-q", "main"]);
     r.git(&["stash", "pop", "-q"]);
     r.commit(message);
+    r.git(&["checkout", "-q", "pr"]);
+    r.git(&["rebase", "-q", "main"]);
+}
+
+/// Add a file to `main` and keep `pr` on top of it ([`on_main`] stashes, which leaves new files out).
+fn new_on_main(r: &Repo, file: &str, text: &str) {
+    r.git(&["checkout", "-q", "main"]);
+    r.write(file, text);
+    r.commit("add a file");
     r.git(&["checkout", "-q", "pr"]);
     r.git(&["rebase", "-q", "main"]);
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Passwords and tokens printed as a parameter are hidden too** (`?password=...`, `password=...`, `PGPASSWORD=...`,
+  `authToken=...`) in every report and message. Only a URL's `user:password@` was.
 - **A migration the migrate command leaves out is no longer a pass (MG804, exit 3).** migate compares the tool's
   history with the migration files after each migrate run, in `check` and `rehearse`. A command that exited 0 without
   running the change, at the base or at HEAD, gave exit 0 with nothing said. A `history_query` must return each
