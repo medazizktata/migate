@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::rules::rule;
-use crate::schema::{Column, DataType, Detail, Kind, Object, Snapshot, TypeFamily};
+use crate::schema::{Column, DataType, Detail, ForeignKey, Kind, Object, Snapshot, TypeFamily};
 use crate::{Finding, Severity};
 
 /// Every rule [`classify`] can emit.
@@ -335,6 +335,158 @@ pub fn json_columns(findings: &mut [Finding], changes: &[Change]) {
             );
         }
     }
+}
+
+/// A foreign key that changed only in what deleting the row it references does. Every row the running app writes still
+/// passes, so the error [`classify`] gives any changed key becomes a warning, unless the new action can refuse a delete
+/// the old one let through. `after` is every object of the head schema.
+pub fn delete_actions(findings: &mut [Finding], changes: &[Change], after: &[Object]) {
+    for c in changes {
+        let Change::Changed { base, head } = c else {
+            continue;
+        };
+        let (Detail::ForeignKey(was), Detail::ForeignKey(now)) = (&base.detail, &head.detail)
+        else {
+            continue;
+        };
+        let only_the_action = ForeignKey {
+            on_delete: now.on_delete.clone(),
+            ..was.clone()
+        };
+        if *now != only_the_action {
+            continue;
+        }
+        // It refused to delete a referenced row. One deferred to commit does not count: the app may delete the rows
+        // that reference it later in the same transaction.
+        let refused =
+            was.on_delete == "RESTRICT" || (was.on_delete == "NO ACTION" && !was.deferrable);
+        let table = head.parent.as_deref().unwrap_or_default();
+        // Whether no delete is newly refused, and the object that could refuse it.
+        let (safe, by) = match now.on_delete.as_str() {
+            "NO ACTION" => (was.on_delete == "RESTRICT", None),
+            "CASCADE" | "SET NULL" | "SET DEFAULT" if refused => (true, None),
+            "CASCADE" => {
+                let by = refuses_delete(&head.namespace, table, after, &mut BTreeSet::new());
+                (by.is_none(), by)
+            }
+            "SET NULL" => {
+                let by = refuses_null(head, now, after);
+                (by.is_none(), by)
+            }
+            _ => (false, None),
+        };
+        let parent = format!("{}.{}", now.ref_namespace, now.ref_table);
+        let effect = match now.on_delete.as_str() {
+            _ if !safe => format!(
+                "a delete the running app makes on {parent} can now be refused{}, where the old action let it through",
+                by.map(|by| format!(" by {by}")).unwrap_or_default()
+            ),
+            "NO ACTION" => format!(
+                "deleting a row of {parent} that rows here reference is still refused, at the end of the statement"
+            ),
+            "CASCADE" => format!(
+                "when the running app deletes a row of {parent}, the rows here that reference it are now deleted with it"
+            ),
+            _ => format!(
+                "when the running app deletes a row of {parent}, the rows here that reference it now lose the \
+                 reference ({})",
+                now.on_delete
+            ),
+        };
+        let object = label(head);
+        for f in findings
+            .iter_mut()
+            .filter(|f| f.rule == "MG303" && f.object == object)
+        {
+            if safe {
+                f.severity = Severity::Warning;
+            }
+            f.message = format!(
+                "ON DELETE changed from {} to {}: {effect}",
+                was.on_delete, now.on_delete
+            );
+        }
+    }
+}
+
+fn belongs_to(o: &Object, namespace: &str, table: &str) -> bool {
+    o.namespace.eq_ignore_ascii_case(namespace)
+        && o.parent
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(table))
+}
+
+fn fires_on(o: &Object, event: &str) -> bool {
+    matches!(&o.detail, Detail::Trigger { events, .. }
+        if events.iter().any(|e| e.to_ascii_uppercase().starts_with(event)))
+}
+
+/// What in the schema can refuse a cascading delete of `table`'s rows: a trigger that fires on it, or a key that
+/// references the table and does not let its own rows go, or lose their reference, in turn.
+fn refuses_delete(
+    namespace: &str,
+    table: &str,
+    after: &[Object],
+    seen: &mut BTreeSet<(String, String)>,
+) -> Option<String> {
+    if !seen.insert((namespace.to_ascii_lowercase(), table.to_ascii_lowercase())) {
+        return None;
+    }
+    after.iter().find_map(|o| match &o.detail {
+        Detail::Trigger { .. } if belongs_to(o, namespace, table) && fires_on(o, "DELETE") => {
+            Some(label(o))
+        }
+        // shortcut: a row the same delete also reaches through another CASCADE does not refuse it, but whether it
+        // does depends on the rows; count it once a real schema needs it.
+        Detail::ForeignKey(fk)
+            if fk.ref_namespace.eq_ignore_ascii_case(namespace)
+                && fk.ref_table.eq_ignore_ascii_case(table) =>
+        {
+            match fk.on_delete.as_str() {
+                "CASCADE" => refuses_delete(
+                    &o.namespace,
+                    o.parent.as_deref().unwrap_or_default(),
+                    after,
+                    seen,
+                ),
+                "SET NULL" => refuses_null(o, fk, after),
+                _ => Some(label(o)),
+            }
+        }
+        _ => None,
+    })
+}
+
+/// What in the schema can refuse NULL in the columns of the key `o`: one that is not nullable, a CHECK that reads one,
+/// a `NULLS NOT DISTINCT` key on the table, or a trigger that fires on its updates.
+fn refuses_null(o: &Object, fk: &ForeignKey, after: &[Object]) -> Option<String> {
+    let table = o.parent.as_deref().unwrap_or_default();
+    let here = || after.iter().filter(|x| belongs_to(x, &o.namespace, table));
+    let nullable = |c: &String| {
+        here().any(|x| {
+            x.name.eq_ignore_ascii_case(c)
+                && matches!(&x.detail, Detail::Column(col) if col.nullable)
+        })
+    };
+    if let Some(c) = fk.columns.iter().find(|c| !nullable(c)) {
+        return Some(format!("{}.{table}.{c}", o.namespace));
+    }
+    here()
+        .find(|x| match &x.detail {
+            Detail::Check { expression, .. } => {
+                let text = expression.to_ascii_lowercase();
+                fk.columns
+                    .iter()
+                    .any(|c| text.contains(&c.to_ascii_lowercase()))
+            }
+            Detail::Unique {
+                nulls_not_distinct, ..
+            } => *nulls_not_distinct,
+            Detail::Index(i) => i.nulls_not_distinct,
+            Detail::Trigger { .. } => fires_on(x, "UPDATE"),
+            _ => false,
+        })
+        .map(label)
 }
 
 /// The column that owned `dropped`, a sequence, when the same change makes that column an identity: a serial column
@@ -961,7 +1113,7 @@ fn narrows(a: &DataType, b: &DataType) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::{Column, ForeignKey, Generated, Index, IndexPart};
+    use crate::schema::{Column, Generated, Index, IndexPart};
 
     const ALL_KINDS: [Kind; 13] = [
         Kind::Namespace,
@@ -1902,6 +2054,147 @@ mod tests {
         assert_eq!(severities(keyed.clone(), column_gone), [Severity::Note]);
         let renamed = with(base_objects(), on_t("t_a_ref", fk("CASCADE")));
         assert_eq!(severities(keyed, renamed), [Severity::Note]);
+    }
+
+    #[test]
+    fn a_changed_delete_action_is_a_warning_unless_the_schema_can_refuse_the_delete() {
+        // `t.a` references `p`; `extra` is what else the head schema holds.
+        let level = |was: &Detail, now: &Detail, extra: Vec<Object>| {
+            let base = snap(with(base_objects(), on_t("t_a_fkey", was.clone())));
+            let mut objects = with(base_objects(), on_t("t_a_fkey", now.clone()));
+            for o in extra {
+                objects = with(objects, o);
+            }
+            let head = snap(objects);
+            let changes = diff(&base, &head);
+            let mut found = classify(&changes);
+            delete_actions(&mut found, &changes, head.objects());
+            found
+                .into_iter()
+                .find(|f| f.rule == "MG303" && f.object == "main.t.t_a_fkey")
+                .map(|f| f.severity)
+        };
+        let (error, warning) = (Some(Severity::Error), Some(Severity::Warning));
+        let key = |action: &str, change: &dyn Fn(&mut ForeignKey)| {
+            let Detail::ForeignKey(mut key) = fk(action) else {
+                unreachable!()
+            };
+            change(&mut key);
+            Detail::ForeignKey(key)
+        };
+        // A key of table `c` on `t`, which a delete of `t`'s rows meets next.
+        let grandchild = |action: &str| Object {
+            parent: Some("c".into()),
+            ..on_t(
+                "c_t_id_fkey",
+                key(action, &|k| {
+                    (k.ref_table, k.columns) = ("t".into(), vec!["t_id".into()]);
+                }),
+            )
+        };
+        let their_column = |nullable: bool| Object {
+            parent: Some("c".into()),
+            ..column("t_id", 0, text(), nullable, None)
+        };
+        let fires = |event: &str| {
+            on_t(
+                "guard",
+                Detail::Trigger {
+                    timing: "BEFORE".into(),
+                    events: vec![event.into()],
+                    definition: "guard()".into(),
+                },
+            )
+        };
+        let distinct_nulls = |nulls_not_distinct| {
+            on_t(
+                "t_a_key",
+                Detail::Unique {
+                    columns: vec!["a".into()],
+                    nulls_not_distinct,
+                },
+            )
+        };
+        let checked = || {
+            on_t(
+                "t_check",
+                Detail::Check {
+                    expression: "(A IS NOT NULL)".into(),
+                    validated: true,
+                },
+            )
+        };
+        let distinct_index = || {
+            let Detail::Index(mut i) = index(true, &["a"]) else {
+                unreachable!()
+            };
+            i.nulls_not_distinct = true;
+            on_t("t_a_idx", Detail::Index(i))
+        };
+        let required = || column("a", 1, text(), false, None);
+
+        // SET NULL let the delete through, and CASCADE does unless something below refuses to go.
+        for (extra, want) in [
+            (vec![], warning),
+            (vec![grandchild("CASCADE")], warning),
+            (vec![grandchild("SET NULL"), their_column(true)], warning),
+            (vec![grandchild("SET NULL"), their_column(false)], error),
+            (vec![grandchild("NO ACTION")], error),
+            (vec![fires("DELETE")], error),
+            (vec![fires("UPDATE")], warning),
+        ] {
+            let what = format!("{extra:?}");
+            assert_eq!(
+                level(&fk("SET NULL"), &fk("CASCADE"), extra),
+                want,
+                "{what}"
+            );
+        }
+        // CASCADE let it through, and SET NULL does unless something refuses the NULL.
+        for (extra, want) in [
+            (vec![], warning),
+            (vec![required()], error),
+            (vec![checked()], error),
+            (vec![distinct_nulls(false)], warning),
+            (vec![distinct_nulls(true)], error),
+            (vec![distinct_index()], error),
+            (vec![fires("UPDATE OF a")], error),
+            (vec![fires("DELETE")], warning),
+        ] {
+            let what = format!("{extra:?}");
+            assert_eq!(
+                level(&fk("CASCADE"), &fk("SET NULL"), extra),
+                want,
+                "{what}"
+            );
+        }
+        // A key that refused the delete already: nothing the new action meets refuses more.
+        for was in ["RESTRICT", "NO ACTION"] {
+            for now in ["CASCADE", "SET NULL", "SET DEFAULT"] {
+                let extra = vec![grandchild("NO ACTION"), required()];
+                assert_eq!(level(&fk(was), &fk(now), extra), warning, "{was} to {now}");
+            }
+        }
+        // Unless it was checked at commit: the app may delete both rows itself.
+        let late = |action: &str| key(action, &|k| k.deferrable = true);
+        assert_eq!(
+            level(
+                &late("NO ACTION"),
+                &late("CASCADE"),
+                vec![grandchild("NO ACTION")]
+            ),
+            error
+        );
+        assert_eq!(level(&fk("RESTRICT"), &fk("NO ACTION"), vec![]), warning);
+        assert_eq!(level(&fk("NO ACTION"), &fk("RESTRICT"), vec![]), error);
+        assert_eq!(level(&fk("CASCADE"), &fk("SET DEFAULT"), vec![]), error);
+        assert_eq!(level(&fk("SET NULL"), &fk("NO ACTION"), vec![]), error);
+        // Another part of the key changed with it.
+        let updates = key("CASCADE", &|k| k.on_update = "CASCADE".into());
+        assert_eq!(level(&fk("RESTRICT"), &updates, vec![]), error);
+        // A table that references itself ends the walk.
+        let own = on_t("t_id_fkey", key("CASCADE", &|k| k.ref_table = "t".into()));
+        assert_eq!(level(&fk("SET NULL"), &fk("CASCADE"), vec![own]), warning);
     }
 
     #[test]

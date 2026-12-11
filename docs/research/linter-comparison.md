@@ -55,12 +55,18 @@ v2.2, v2.2 to v2.3.
 
 | Why | Releases | migate could tell? |
 |---|---|---|
-| only what a foreign key does on delete changed, to `CASCADE` or `SET NULL`: nothing the older code writes is refused | Documenso v1.3, v1.5, v2.9 | yes, from the schema: a false alarm to fix |
+| only what a foreign key does on delete changed, to `CASCADE` or `SET NULL`: nothing the older code writes is refused | Documenso v1.3, v1.5, v2.9 | yes for v1.3 and v2.9, now warnings; v1.5 no, see below |
 | dropped, but the older code never used it | Documenso v1.10; LobeChat v1.23, v1.29, v1.143 | with the code (MG212) or tests |
 | a default changed | Documenso v1.9 | no: a change of meaning |
 | narrowed, and only a long value would fail | LobeChat v1.129, v1.133 | no: depends on the data |
 | rows deleted on purpose, then a unique index | LobeChat v1.13 | no: a question for the author |
 | the replay ran a leftover file Drizzle's journal does not list | LobeChat v1.147 | a limit of the replay, not of migate |
+
+Since 2026-12-11 a changed `ON DELETE` alone is a warning, unless the schema holds something that can refuse a delete
+the old action let through. Replayed on Documenso's releases, v1.3 and v2.9 exit 0 and its eight breaks still exit 2.
+v1.5 stays an error: deleting a recipient now deletes their fields, and `Signature_fieldId_fkey` (`RESTRICT`) refuses
+that for a signed field. Run on its schema, the delete passes when the signature belongs to the same recipient, whose
+own cascade removes it; only the rows can say so, not the schema.
 
 Squawk flagged 8 of these with a compatibility rule, and one release migate rightly left alone (Documenso v1.8: two
 columns added and dropped between the same two releases).
@@ -103,7 +109,7 @@ before v1.11 have almost only those.
 | v1.11 to v1.12 | break | never ran: the migration itself failed (MG803) | rows the older app writes, see below |
 | v1.12 to v1.13 | break | fail twice | the older version cannot create an organisation |
 | v1.13 to v2.0 | break | fail twice, all 124 | the same |
-| v2.8 to v2.9 | false alarm | pass, all 317 (3 after Playwright's own retry) | nothing: the one error is a changed `ON DELETE` (MG303) |
+| v2.8 to v2.9 | false alarm | pass, all 317 (3 after Playwright's own retry) | nothing: the one error was a changed `ON DELETE` (MG303), since made a warning |
 | v2.11 to v2.12 | break | fail twice, 337 of 341 | the older version cannot create an organisation |
 | v2.21 to v2.22 | break | fail twice | the same |
 
@@ -133,8 +139,8 @@ Asked because the tests passed on 5 of LobeChat's 6 alarms with no break behind 
 3. **That gap is ordinary.** Of the tables LobeChat's code inserts into, its tests left out 0 to 42% (median 20%, 14
    releases). Documenso's API tests left out 17 of 44 (v2.11), 19 of 40 (v1.12) and 24 of 50 (v2.21).
 
-What would remove false alarms without that risk: 3 of the 12 are a changed `ON DELETE` action, which the schema alone
-shows to refuse nothing the older code writes.
+What removes false alarms without that risk is the schema itself: 3 of the 12 are a changed `ON DELETE` action, and 2 of
+them are provably harmless to the older code's writes and deletes. Those are now warnings.
 
 ## What this does not show
 

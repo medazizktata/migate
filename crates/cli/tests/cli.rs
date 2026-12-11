@@ -2982,6 +2982,96 @@ fn postgres_a_type_change_the_table_kept_its_storage_through_is_a_note() {
 }
 
 #[test]
+fn postgres_a_foreign_key_whose_delete_action_alone_changed_is_a_warning_unless_it_can_refuse_a_delete()
+ {
+    let swap = |action: &str| {
+        format!(
+            "alter table posts drop constraint posts_user_id_fkey;\n\
+             alter table posts add constraint posts_user_id_fkey foreign key (user_id) references users (id) {action};"
+        )
+    };
+    let nullable = "alter table posts alter column user_id drop not null;\n";
+    for (column, was, change, code, says) in [
+        // The delete was refused; now it goes through, and takes the rows along or unlinks them.
+        (
+            "int",
+            "on delete restrict",
+            swap("on delete cascade"),
+            0,
+            "are now deleted with it",
+        ),
+        (
+            "int",
+            "",
+            swap("on delete set null"),
+            0,
+            "now lose the reference",
+        ),
+        ("int", "on delete restrict", swap(""), 0, "is still refused"),
+        // It went through already, and still does.
+        (
+            "int",
+            "on delete set null",
+            swap("on delete cascade"),
+            0,
+            "are now deleted with it",
+        ),
+        (
+            "int not null",
+            "on delete cascade",
+            format!("{nullable}{}", swap("on delete set null")),
+            0,
+            "now lose the reference",
+        ),
+        // A delete the running app makes is refused from now on.
+        (
+            "int",
+            "on delete cascade",
+            swap("on delete restrict"),
+            2,
+            "can now be refused",
+        ),
+        (
+            "int",
+            "on delete set null",
+            swap(""),
+            2,
+            "can now be refused",
+        ),
+        (
+            "int not null",
+            "on delete cascade",
+            swap("on delete set null"),
+            2,
+            "can now be refused by public.posts.user_id",
+        ),
+        // More than the delete action changed.
+        (
+            "int",
+            "on delete restrict",
+            swap("on delete cascade on update cascade"),
+            2,
+            "foreign key changed",
+        ),
+    ] {
+        let first = format!(
+            "create table users (id serial primary key, email text not null, legacy text);\n\
+             create table posts (id serial primary key, user_id {column} references users (id) {was});"
+        );
+        let (got, out, err) = sandbox_check(&pg_repo_from(&first, &change), &[]);
+        assert_eq!(got, code, "{column} {was} -> {change}: {out}{err}");
+        let level = if code == 0 { "warning" } else { "error" };
+        assert!(
+            out.lines().any(|l| l.starts_with(level)
+                && l.contains("MG303")
+                && l.contains("public.posts.posts_user_id_fkey")
+                && l.contains(says)),
+            "{column} {was} -> {change}: {out}"
+        );
+    }
+}
+
+#[test]
 fn postgres_a_column_whose_writes_now_behave_differently_is_flagged_by_what_breaks() {
     // Each kept in place, so no rewrite; what the running app's writes do is what is judged.
     let first = "create table users (id serial primary key, email text not null, legacy text);\n\

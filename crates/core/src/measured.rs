@@ -76,6 +76,7 @@ pub fn judge<'s>(
     if m.json_without_equality {
         crate::diff::json_columns(&mut findings, &changes);
     }
+    crate::diff::delete_actions(&mut findings, &changes, after.snapshot.objects());
     index::uncovered(&mut findings, &changes, after.snapshot.objects());
     let column = |o: &crate::schema::Object| {
         format!(

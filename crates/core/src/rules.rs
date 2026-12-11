@@ -254,7 +254,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG303",
         name: "add-foreign-key",
-        description: "A foreign key was added or changed. Writes from the running app may break it, and existing rows may already.",
+        description: "A foreign key was added or changed. Writes from the running app may break it, and existing rows may already. A warning when only its ON DELETE action changed and nothing in the schema can refuse a delete it let through before: the running app's deletes may now take the rows that reference the deleted one along, or clear their reference.",
         axes: "BLF",
     },
     Rule {

@@ -77,6 +77,11 @@ Changes the running app meets as values it never saw are warnings: a column no l
 value added (MG605), and on PostgreSQL a `json` column added to an existing table, which makes the app's
 `SELECT DISTINCT *` and `UNION` over that table fail, since `json` has no equality operator (MG220). A dropped foreign
 key is a warning (MG304), unless its column goes too or the same key is added back.
+A foreign key added or changed is an error (MG303), or a note when it is on a new column that is empty in every row.
+When only its `ON DELETE` action changed, it is a warning that says what the running version's deletes now do: take
+the referencing rows along, or clear their reference. It stays an error when the new action can refuse a delete the
+old one let through: to `RESTRICT` or `NO ACTION` from `CASCADE` or `SET NULL`, or where a `NOT NULL` column, a
+`CHECK`, a trigger or another key on the way could refuse it.
 A dropped index is a warning (MG402) when no index or key left on its table starts with its key: the running version's
 queries that used it read the whole table, a cause of several public outages. One the base version's code names in a
 query hint (SQLite's `INDEXED BY`, MySQL's `FORCE INDEX`) is an error (MG403): the engine refuses that query.

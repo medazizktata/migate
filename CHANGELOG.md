@@ -11,6 +11,10 @@
   on the migrated database, migate puts that database back as it was and runs them once more. Failing twice is the
   error it was; passing the second time is a warning that shows the first failure, also with `--strict`. Where the
   database cannot be copied there is no second run. A real break now takes one test run longer to report.
+- **A foreign key whose only change is its `ON DELETE` action is now a warning (MG303, exit 2 to 0), also with
+  `--strict`.** The old version's writes all still pass; the warning says what its deletes now do to the rows that
+  reference the deleted one. It stays an error when the new action can refuse a delete that went through before:
+  `CASCADE` to `RESTRICT`, or to `SET NULL` on a `NOT NULL` column, for example.
 - **No false MG814 on a statement with over 100 parameters** (an insert of many rows): migate gave it 100, and reported
   PostgreSQL's "wrong number of parameters" as a break.
 - **A large migration no longer takes minutes on PostgreSQL.** Recording which locks each statement took slowed down
