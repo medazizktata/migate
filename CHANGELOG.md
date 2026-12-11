@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A change that switches off its own check is now an error (MG801, exit 0 to 2).** Removing the `[sandbox]` section,
+  or `test` in it, from `migate.toml` (or the `--config` file), and setting `base` there to the change itself
+  (`HEAD`), passed with nothing said. A removal that is meant is accepted by a line the same change adds to that file:
+  `# migate: contract not-checked sandbox -- <reason>`.
 - **Passwords and tokens printed as a parameter are hidden too** (`?password=...`, `password=...`, `PGPASSWORD=...`,
   `authToken=...`) in every report and message. Only a URL's `user:password@` was.
 - **A migration the migrate command leaves out is no longer a pass (MG804, exit 3).** migate compares the tool's

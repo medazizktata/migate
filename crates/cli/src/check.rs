@@ -89,6 +89,8 @@ struct Settings {
     ledger: String,
     ledger_format: ledger_file::Format,
     base: String,
+    /// `base` came from the settings file, which the change itself can edit, not from `--base`.
+    base_from_file: bool,
     sandbox: Option<config::Sandbox>,
     rehearsal: Option<config::Rehearsal>,
     strict: bool,
@@ -137,6 +139,7 @@ fn settings(c: &Common, base_flag: Option<&String>) -> Result<Settings, String> 
             .or(file.ledger)
             .unwrap_or_else(|| "migate-ledger.json".into()),
         ledger_format: ledger_file::Format::from_config(file.ledger_format.as_deref())?,
+        base_from_file: base_flag.is_none() && file.base.is_some(),
         base: base_flag
             .cloned()
             .or(file.base)
@@ -287,6 +290,8 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
             ),
         ));
     }
+    findings.extend(itself_as_base(s)?);
+    findings.extend(checks_removed(s)?);
     // Those later entries still say what production runs: this change's copy of such a migration must match them.
     let since: Ledger = base
         .iter()
@@ -389,6 +394,115 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
         sandbox,
         not_checked,
     })
+}
+
+/// A `base` in the settings file that names the change itself (`HEAD`, `@`, `HEAD~0`): every check then compares the
+/// change with itself and passes. `HEAD~1` is another commit, and a branch at HEAD is a push to that branch.
+fn itself_as_base(s: &Settings) -> Result<Option<Finding>, String> {
+    let name = s.base.split(['~', '^', '@']).next().unwrap_or_default();
+    if !s.base_from_file || !(name.is_empty() || name.eq_ignore_ascii_case("HEAD")) {
+        return Ok(None);
+    }
+    let commit = |rev: &str| -> Result<Vec<u8>, String> {
+        let rev = format!("{rev}^{{commit}}");
+        Ok(crate::git::git(&s.root, &["rev-parse", "--verify", "--quiet", &rev])?.stdout)
+    };
+    Ok((commit(&s.base)? == commit("HEAD")?).then(|| {
+        Finding::new(
+            "MG801",
+            Severity::Error,
+            "base",
+            format!(
+                "not checked: base = {:?} in the settings is the change itself, so it was compared with itself; name \
+                 the branch it merges into",
+                s.base
+            ),
+        )
+        .at(settings_file(s), 1)
+    }))
+}
+
+/// The settings file as the project names it, for a finding to point at.
+fn settings_file(s: &Settings) -> String {
+    s.config
+        .as_ref()
+        .map_or("migate.toml".into(), |p| p.display().to_string())
+}
+
+/// The checks this change takes out of its own settings: the `[sandbox]` section, or the old version's tests in it.
+/// Compared with the settings where the change branched off, as the ledger is. A marker on a line the change adds to
+/// the settings file accepts it, with a reason; one already there was for an earlier change.
+fn checks_removed(s: &Settings) -> Result<Vec<Finding>, String> {
+    let (test, path) = match &s.sandbox {
+        Some(sandbox) if sandbox.test.is_some() => return Ok(Vec::new()),
+        sandbox => (sandbox.is_some(), s.config.clone()),
+    };
+    let path = path.unwrap_or_else(|| s.root.join("migate.toml"));
+    let Some((top, rel)) = in_repository(&s.root, &path) else {
+        return Ok(Vec::new()); // a settings file outside the repository is not the change's to edit
+    };
+    let fork = crate::git::fork_point(&s.root, &s.base).unwrap_or_else(|| s.base.clone());
+    let AtBase::Found(before) = file_at_base(&top, &fork, &rel)? else {
+        return Ok(Vec::new());
+    };
+    // Read as plain TOML: a key this version of migate does not know is no reason to skip the comparison.
+    let was: toml::Table = toml::from_str(&before).map_err(|e| format!("{fork}:{rel}: {e}"))?;
+    let Some(sandbox) = was.get("sandbox") else {
+        return Ok(Vec::new());
+    };
+    let (object, what, left) = if !test {
+        (
+            "sandbox",
+            "[sandbox]",
+            "neither the live version's tests nor the schema comparison judged its migrations",
+        )
+    } else if sandbox.get("test").is_some() {
+        (
+            "sandbox.test",
+            "`test` under [sandbox]",
+            "the live version's tests did not judge its migrations",
+        )
+    } else {
+        return Ok(Vec::new());
+    };
+    let file = settings_file(s);
+    let finding = Finding::new(
+        "MG801",
+        Severity::Error,
+        object,
+        format!(
+            "not checked: this change removes {what} from {file}, so {left}. Put it back, or accept it on a line of \
+             that file: `# migate: contract not-checked {object} -- <reason>`"
+        ),
+    );
+    let now = std::fs::read_to_string(&path).unwrap_or_default();
+    let old: BTreeSet<&str> = before.lines().map(str::trim).collect();
+    let added: String = now
+        .lines()
+        .map(|l| if old.contains(l.trim()) { "" } else { l })
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    let (markers, malformed) = migate_core::contract::parse(&file, &added);
+    let mut out = migate_core::contract::apply(vec![finding], &markers);
+    out.extend(malformed);
+    let at = |f: Finding| f.at(file.clone(), 1);
+    Ok(out.into_iter().map(at).collect())
+}
+
+/// `path` as its repository's top folder and the path below it, or `None` outside the repository. The file itself may
+/// be gone.
+fn in_repository(root: &std::path::Path, path: &std::path::Path) -> Option<(PathBuf, String)> {
+    let out = crate::git::git(root, &["rev-parse", "--show-toplevel"]).ok()?;
+    let top = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+        .canonicalize()
+        .ok()?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
+    let full = parent.canonicalize().ok()?.join(path.file_name()?);
+    let rel = full.strip_prefix(&top).ok()?.to_str()?.to_string();
+    Some((top, rel))
 }
 
 /// No migration found means nothing was checked: usually the wrong migrator, so name the ones whose layout matches.
@@ -699,7 +813,8 @@ fn strict(findings: &mut Vec<Finding>, no_sandbox: bool) {
             f.message = format!("{} (--strict)", f.message);
         }
     }
-    if no_sandbox {
+    // Said already when the change itself removed it.
+    if no_sandbox && !findings.iter().any(|f| f.object == "sandbox") {
         findings.push(Finding::new(
             "MG801",
             Severity::Error,

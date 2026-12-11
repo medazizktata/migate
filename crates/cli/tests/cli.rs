@@ -1552,6 +1552,142 @@ fn untested() -> String {
     SANDBOX_TOML.replace("test = \"python3 old_app.py\"\n", "")
 }
 
+/// SANDBOX_TOML without its `[sandbox]` section.
+fn no_sandbox() -> String {
+    SANDBOX_TOML.split("[sandbox]").next().unwrap().to_string()
+}
+
+#[test]
+fn a_change_that_removes_its_own_checks_is_an_error_unless_accepted_with_a_reason() {
+    let drop = "ALTER TABLE users DROP COLUMN legacy;";
+    let safe = "ALTER TABLE users ADD COLUMN nickname TEXT;";
+    let change = |migration: &str, config: &str| {
+        let r = sandbox_repo(SANDBOX_TOML, migration);
+        r.write("migate.toml", config);
+        r.commit("settings");
+        r
+    };
+    let said = |out: &str, object: &str| {
+        out.lines().any(|l| {
+            l.starts_with(&format!("error   MG801  {object}")) && l.contains("this change removes")
+        })
+    };
+    // The whole section, then only the old version's tests: with a migration that breaks, or with a safe one.
+    for (config, object) in [(no_sandbox(), "sandbox"), (untested(), "sandbox.test")] {
+        for migration in [drop, safe] {
+            let (code, out, err) = sandbox_check(&change(migration, &config), &[]);
+            assert_eq!(code, 2, "{object}, {migration}: {out}{err}");
+            assert!(said(&out, object), "{object}, {migration}: {out}");
+        }
+        // Meant, with a reason on a line this change adds.
+        let marker =
+            format!("# migate: contract not-checked {object} -- the data moved elsewhere\n");
+        let (code, out, err) = sandbox_check(&change(safe, &format!("{marker}{config}")), &[]);
+        assert_eq!(code, 0, "{object}: {out}{err}");
+        assert!(
+            out.contains("accepted by the contract at migate.toml:1: the data moved elsewhere"),
+            "{out}"
+        );
+        // Without one, the marker is refused, and the removal stands.
+        let (code, out, _) = sandbox_check(
+            &change(
+                safe,
+                &format!("# migate: contract not-checked {object}\n{config}"),
+            ),
+            &[],
+        );
+        assert_eq!(code, 2, "{out}");
+        assert!(out.contains("MG901") && said(&out, object), "{out}");
+    }
+    // A marker an earlier change left behind accepts nothing new.
+    let old = format!("# migate: contract not-checked sandbox -- an older reason\n{SANDBOX_TOML}");
+    let r = sandbox_repo(&old, safe);
+    r.write("migate.toml", old.split("[sandbox]").next().unwrap());
+    r.commit("settings");
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(said(&out, "sandbox"), "{out}");
+    // The report points at the settings, not at the ledger.
+    let out = change(safe, &no_sandbox()).migate(&["check", "--format", "sarif"]);
+    let sarif: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let removed = sarif["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["level"] == "error")
+        .unwrap();
+    assert_eq!(
+        removed["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        "migate.toml"
+    );
+    // Under --strict it is said once.
+    let r = change(safe, &no_sandbox());
+    let out = r.migate(&["check", "--strict"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert_eq!(text.matches("MG801  sandbox ").count(), 1, "{text}");
+}
+
+#[test]
+fn a_removed_check_is_found_in_a_named_settings_file_and_not_blamed_on_an_older_branch() {
+    // The settings file --config names, in a folder of its own.
+    let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    new_on_main(&r, "ci/gate.toml", SANDBOX_TOML);
+    let check = || {
+        let out = r.migate(&["check", "--config", "ci/gate.toml"]);
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    assert_eq!(check().0, Some(0));
+    r.write("ci/gate.toml", &no_sandbox());
+    r.commit("settings");
+    let (code, out) = check();
+    assert_eq!(code, Some(2), "{out}");
+    assert!(
+        out.contains("this change removes [sandbox] from ci/gate.toml"),
+        "{out}"
+    );
+
+    // A branch opened before main gained its [sandbox] removed nothing.
+    let r = sandbox_repo(&no_sandbox(), "ALTER TABLE users ADD COLUMN nickname TEXT;");
+    r.git(&["checkout", "-q", "main"]);
+    r.write("migate.toml", SANDBOX_TOML);
+    r.commit("adopt the sandbox");
+    r.git(&["checkout", "-q", "pr"]);
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("this change removes"), "{out}");
+}
+
+#[test]
+fn a_base_that_is_the_change_itself_in_the_settings_is_an_error() {
+    // The change updates its test too, so the old version's tests and the schema both agree with themselves.
+    for (base, itself) in [
+        ("HEAD", true),
+        ("@", true),
+        ("HEAD~0", true),
+        ("main", false),
+        ("HEAD~1", false),
+    ] {
+        let r = sandbox_repo(SANDBOX_TOML, "ALTER TABLE users ADD COLUMN nickname TEXT;");
+        r.write(
+            "migate.toml",
+            &SANDBOX_TOML.replace("\"main\"", &format!("{base:?}")),
+        );
+        r.git(&["commit", "-q", "--amend", "-am", "change"]);
+        let (code, out, err) = sandbox_check(&r, &[]);
+        assert_eq!(code, if itself { 2 } else { 0 }, "{base}: {out}{err}");
+        assert_eq!(
+            out.lines()
+                .any(|l| l.starts_with("error   MG801  base") && l.contains("the change itself")),
+            itself,
+            "{base}: {out}"
+        );
+    }
+}
+
 #[test]
 fn dropping_a_column_the_old_code_still_queries_is_an_error_a_marker_cannot_accept() {
     // GitHub, Aug 2025: dropped on purpose, the drop accepted, while the running code still read the column.

@@ -6,6 +6,11 @@ the change breaks. Each finding has a rule id (`MG201`) and a severity: an error
 look, a note informs. `migate rules` prints every rule with what it risks and what it means (`migate rules MG105`
 for one).
 
+A change cannot switch off its own check unseen. Compared with the settings where its branch started, removing the
+`[sandbox]` section or its `test` is an error (MG801), and so is a `base` in the settings that is the change itself
+(`HEAD`). [`guides/contract-markers.md`](guides/contract-markers.md#removing-a-check) says how to accept a removal
+that is meant. Other settings are not compared: a removed `strict = true`, or a `base` naming another branch.
+
 ## The old version's tests
 
 The old version's tests are the primary check, and the schema rules still decide on their own: passing tests do not

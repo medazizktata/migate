@@ -23,6 +23,17 @@ one the finding names:
 create index users_email on users (email);
 ```
 
+## Removing a check
+
+A change that removes the `[sandbox]` section from `migate.toml`, or its `test`, is an error (MG801). When that is
+meant, the same change adds a line with the reason to that file; a marker an earlier change left there does not count:
+
+```toml
+# migate: contract not-checked sandbox -- the database moved to another repository
+```
+
+For `test` alone, the object is `sandbox.test`.
+
 ## Triggers
 
 Triggers a migration adds or changes, disabling one included, are always errors (MG503, MG504): nothing migate can see
