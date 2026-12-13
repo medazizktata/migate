@@ -1,0 +1,42 @@
+id = "drizzle-v1"
+name = "Drizzle Kit 1.0"
+# Folders: <out>/<YYYYMMDDHHMMSS>_<name>/migration.sql (and snapshot.json), no journal. drizzle-orm 1.0 reads every
+# folder of `out` holding a migration.sql, sorted by name, and its history stores the folder name
+# (drizzle-orm src/migrator.ts, src/up-migrations/pg-program.ts, v1.0.0-rc.6).
+# The version is the name up to its first `_` (the UTC timestamp drizzle-kit writes).
+path_pattern = '(?:^|/)(?P<id>(?P<version>[^/_]+)[^/]*)/migration\.sql$'
+# Files that show a project uses this tool (`migate init`); the folders tell it from 0.x, whose journal they lack.
+markers = ["drizzle.config.ts", "drizzle.config.js", "drizzle.config.mjs", "drizzle.config.mts", "drizzle.config.cjs", "drizzle.config.json"]
+# By name, as drizzle-orm sorts them: for timestamp names that is the timestamps' order.
+order = "lexical"
+# 1.0 applies every folder its history does not name, so a late migration runs ("intentionally allows out-of-order
+# migrations", v1.0.0-beta.16 release notes); `drizzle-kit check` is its own test of whether two branches commute.
+out_of_order = "allow"
+# The history stores the folder name, so two folders with one timestamp both apply.
+duplicate_versions = "warn"
+# Drizzle stores a hash but never compares it.
+checksum = "none"
+
+[transaction]
+# drizzle-kit migrate runs every pending migration in one transaction.
+postgres = "run"
+sqlite = "run"
+
+[history]
+kind = "full"
+# Postgres keeps it in the drizzle schema; SQLite and D1 in the main database. A table 0.x wrote gains `name` on 1.0's
+# first migrate run; before it the query fails, and migate says it cannot read the history.
+query = "SELECT name FROM __drizzle_migrations ORDER BY id"
+postgres = "SELECT name FROM drizzle.__drizzle_migrations ORDER BY id"
+
+[migrate]
+# --no: never download a package the project does not have.
+# --force: run where devEngines names pnpm or yarn too (npm refuses with EBADDEVENGINES); --no still holds.
+command = "npx --no --force drizzle-kit migrate"
+env = {}
+
+[references]
+# Drizzle's schema code names each column as a string (text('stock_count')), in a file that names its table.
+files = ["**/*.{ts,mts,cts,js,mjs}"]
+patterns = ['''["'`]{column}["'`]''']
+with_table = true

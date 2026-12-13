@@ -14,6 +14,7 @@ const BUNDLED: &[(&str, &str)] = &[
     ("payload", include_str!("../migrators/payload.toml")),
     ("prisma", include_str!("../migrators/prisma.toml")),
     ("drizzle", include_str!("../migrators/drizzle.toml")),
+    ("drizzle-v1", include_str!("../migrators/drizzle-v1.toml")),
     ("wrangler-d1", include_str!("../migrators/wrangler-d1.toml")),
     ("rails", include_str!("../migrators/rails.toml")),
     ("django", include_str!("../migrators/django.toml")),
@@ -1066,6 +1067,7 @@ mod tests {
                 "payload",
                 "prisma",
                 "drizzle",
+                "drizzle-v1",
                 "wrangler-d1",
                 "rails",
                 "django",
@@ -1618,6 +1620,28 @@ mod tests {
             got,
             vec![Migration::linear("20260101000000_init", "20260101000000")]
         );
+    }
+
+    #[test]
+    fn drizzle_v1_reads_migration_folders_and_runs_late_ones() {
+        let m = get("drizzle-v1").unwrap().unwrap();
+        let got = m
+            .migrations(&files(&[
+                ("drizzle/20260101000000_init/migration.sql", ""),
+                ("drizzle/20260101000000_init/snapshot.json", "{}"),
+                ("drizzle/20260102000000_add/migration.sql", ""),
+            ]))
+            .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                Migration::linear("20260101000000_init", "20260101000000"),
+                Migration::linear("20260102000000_add", "20260102000000")
+            ]
+        );
+        // Drizzle 1.0 applies every folder its history does not name, so a late one runs: not MG004.
+        let ran = ran(&["20260102000000_add"]);
+        assert_eq!(check(m.policy(), &got, &ran), vec![]);
     }
 
     #[test]

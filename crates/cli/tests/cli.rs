@@ -377,6 +377,47 @@ fn mg004_an_older_migration_is_an_error_where_drizzle_would_skip_it() {
 }
 
 #[test]
+fn drizzle_v1_folders_are_checked_and_a_late_one_is_not_blamed() {
+    // Drizzle Kit 1.0 writes <out>/<YYYYMMDDHHMMSS>_<name>/migration.sql and no journal, and applies every folder
+    // its history does not name, in name order.
+    let r = Repo::new();
+    r.write(
+        "drizzle/20260101000000_init/migration.sql",
+        "CREATE TABLE a (id integer);\n",
+    );
+    r.write("drizzle/20260101000000_init/snapshot.json", "{}\n");
+    r.write(
+        "drizzle/20260103000000_b/migration.sql",
+        "ALTER TABLE a ADD b integer;\n",
+    );
+    assert!(
+        r.record("drizzle-v1", &["20260101000000_init", "20260103000000_b"])
+            .status
+            .success()
+    );
+    r.commit("base");
+    // A branch made before 0103 merges late: Drizzle 1.0 runs it, so it is no MG004.
+    r.write(
+        "drizzle/20260102000000_late/migration.sql",
+        "ALTER TABLE a ADD c integer;\n",
+    );
+    let (code, out, err) = r.check("drizzle-v1");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG004"), "{out}");
+    // An applied migration edited is still an error.
+    r.write(
+        "drizzle/20260101000000_init/migration.sql",
+        "CREATE TABLE a (id integer, x text);\n",
+    );
+    let (code, out, _) = r.check("drizzle-v1");
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.contains("MG001") && out.contains("20260101000000_init"),
+        "{out}"
+    );
+}
+
+#[test]
 fn an_applied_drizzle_migration_whose_time_moved_later_runs_again() {
     // Drizzle runs a migration whose journal time is past the last one run: an applied one moved later runs twice.
     let r = Repo::new();
@@ -7686,6 +7727,46 @@ fn init_writes_what_the_repository_shows_without_asking() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(r.read("migate-ledger.json").contains("20260101000000_init"));
+}
+
+#[test]
+fn init_tells_drizzle_1_0_folders_from_the_0_x_journal() {
+    let r = Repo::new();
+    r.write(
+        "drizzle.config.ts",
+        "export default { dialect: 'sqlite' };\n",
+    );
+    r.write(
+        "drizzle/20260101000000_init/migration.sql",
+        "CREATE TABLE a (id integer);\n",
+    );
+    r.commit("base");
+    let (code, out, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        r.read("migate.toml").contains("migrator = \"drizzle-v1\""),
+        "{}",
+        r.read("migate.toml")
+    );
+
+    let r = Repo::new();
+    r.write(
+        "drizzle.config.ts",
+        "export default { dialect: 'sqlite' };\n",
+    );
+    r.write("drizzle/0000_init.sql", "CREATE TABLE a (id integer);\n");
+    r.write(
+        "drizzle/meta/_journal.json",
+        r#"{"version":"7","dialect":"sqlite","entries":[{"idx":0,"version":"6","when":1000,"tag":"0000_init","breakpoints":true}]}"#,
+    );
+    r.commit("base");
+    let (code, out, err) = init(&r, &["--yes"], &[], "");
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        r.read("migate.toml").contains("migrator = \"drizzle\""),
+        "{}",
+        r.read("migate.toml")
+    );
 }
 
 #[test]

@@ -7,10 +7,11 @@
 migate is a free, offline release gate for database migrations. It runs your migrations on a throwaway database,
 then runs the version of your app that is still live against it, so a migration that would break the running app is
 stopped before it ships. It also stops a migration from changing after production ran it, from being silently skipped,
-and from disagreeing with production's own history. A migration that runs out of order is an error where the tool
-would skip it or where `out_of_order = "block"` is set, and a warning otherwise (the tool still runs it, late). It
-works with eight migration tools (Drizzle, Prisma, Payload, Rails, Django, Supabase, dbmate, Wrangler D1) on SQLite,
-PostgreSQL and MySQL.
+and from disagreeing with production's own history. A migration that runs out of order is an error where the tool would
+skip it or where `out_of_order = "block"` is set, and a warning otherwise (the tool still runs it, late); Drizzle 1.0
+runs late migrations by design, so there it is not reported. It works with eight migration tools (Drizzle, Prisma,
+Payload, Rails, Django, Supabase, dbmate, Wrangler D1) on SQLite, PostgreSQL and MySQL. For Drizzle,
+`drizzle` reads 0.x's `meta/_journal.json` and `drizzle-v1` reads 1.0's `<timestamp>_<name>/migration.sql` folders.
 
 ```sh
 brew tap medazizktata/migate && brew install migate

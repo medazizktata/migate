@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Drizzle Kit 1.0 (`migrator = "drizzle-v1"`):** its `<out>/<YYYYMMDDHHMMSS>_<name>/migration.sql` folders are
+  read, and its history by folder name (`drizzle.__drizzle_migrations` on PostgreSQL). A 1.0 project had no journal,
+  so `migrator = "drizzle"` found nothing and exited 3; it now says `files here match: drizzle-v1`, and `migate init`
+  picks it. A late migration is not MG004 there: Drizzle 1.0 runs it. Tried with drizzle-kit 1.0.0-rc.6 on
+  PostgreSQL 19 and SQLite.
+
 ## v0.3.0 (2026-12-13)
 
 - **A change that switches off its own check is now an error (MG801, exit 0 to 2).** Removing the `[sandbox]` section,
