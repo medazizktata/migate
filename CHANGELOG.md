@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0 (2026-12-13)
 
 - **A change that switches off its own check is now an error (MG801, exit 0 to 2).** Removing the `[sandbox]` section,
   or `test` in it, from `migate.toml` (or the `--config` file), and setting `base` there to the change itself
