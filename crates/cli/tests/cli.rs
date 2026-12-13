@@ -5831,6 +5831,36 @@ create trigger no_zzz before insert on users for each row when (new.email = 'zzz
 }
 
 #[test]
+fn postgres_a_trigger_changed_through_its_function_body_is_an_error() {
+    // The trigger's own definition stays the same; what it does is the function it executes.
+    let first = "create table users (id serial primary key, email text not null, legacy text);
+create function check_user() returns trigger language plpgsql as $$ begin return new; end $$;
+create trigger check_user before insert on users for each row execute function check_user();";
+    let r = pg_repo_from(
+        first,
+        "create or replace function check_user() returns trigger language plpgsql as $$ begin
+  if new.email not like '%@corp.example' then raise exception 'only corp emails'; end if;
+  return new;
+end $$;",
+    );
+    let (code, out, err) = sandbox_check(&r, &[]);
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        out.contains("error   MG504  public.users.check_user")
+            && out.contains("changed through its function, which has a new body"),
+        "{out}"
+    );
+    // The same function replaced by itself changes nothing.
+    let same = pg_repo_from(
+        first,
+        "create or replace function check_user() returns trigger language plpgsql as $$ begin return new; end $$;",
+    );
+    let (code, out, err) = sandbox_check(&same, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("MG504"), "{out}");
+}
+
+#[test]
 fn a_row_that_fails_for_another_reason_cannot_judge_the_trigger() {
     // A row stored while CHECK constraints were ignored: writing it again fails on the CHECK, not on the trigger.
     let first = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL, legacy TEXT);

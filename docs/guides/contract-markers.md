@@ -36,12 +36,12 @@ For `test` alone, the object is `sandbox.test`.
 
 ## Triggers
 
-Triggers a migration adds or changes, disabling one included, are always errors (MG503, MG504): nothing migate can see
-proves the running app never writes what a new trigger refuses. Not the rows the database already holds, either: a
-migration that fills a new column and then requires it passes every stored row and refuses every insert from the old
-app. When stored rows would already be refused, the error says how many. Each trigger error prints the marker that
-accepts it, ready to copy; the reason is the reviewer's answer to the one question that matters, and the printed
-`<why ...>` left in place is MG901:
+Triggers a migration adds or changes, disabling one included and, on PostgreSQL, a new body for the function one
+executes, are always errors (MG503, MG504): nothing migate can see proves the running app never writes what a new
+trigger refuses. Not the rows the database already holds, either: a migration that fills a new column and then requires
+it passes every stored row and refuses every insert from the old app. When stored rows would already be refused, the
+error says how many. Each trigger error prints the marker that accepts it, ready to copy; the reason is the reviewer's
+answer to the one question that matters, and the printed `<why ...>` left in place is MG901:
 
 ```sql
 -- migate: contract add-trigger users.need_tenant -- the old app has sent a tenant on every insert since v41

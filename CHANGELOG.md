@@ -11,6 +11,9 @@
   migate prints (`-- <why the old app never writes a row it refuses>`) and the settings marker (`-- <reason>`), pasted
   unedited, accepted the finding; so did a project's own `CONTRACT: <why>`. A reason that is only `<...>` now
   accepts nothing.
+- **A PostgreSQL trigger changed through its function is MG504 (exit 0 to 2).** `CREATE OR REPLACE FUNCTION` with a new
+  body changes what every trigger executing it does, while the trigger's own definition stays the same, so it passed.
+  A function called from inside that function is not followed.
 
 ## v0.3.0 (2026-12-13)
 

@@ -230,6 +230,10 @@ pub enum Detail {
         /// e.g. `INSERT`, `UPDATE`, `DELETE`.
         events: Vec<String>,
         definition: String,
+        /// A hash of the function the trigger executes, where that is an object of its own (PostgreSQL): a new body
+        /// changes what the trigger does while its definition stays the same.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        function_sha256: String,
     },
     Routine {
         /// The identity arguments, e.g. `integer, text`.

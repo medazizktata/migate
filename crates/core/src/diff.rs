@@ -978,6 +978,21 @@ fn changed(base: &Object, head: &Object, emit: &mut impl FnMut(&'static str, Str
                 .into(),
         ),
         (Detail::View { .. }, _) => emit("MG502", "view definition changed".into()),
+        (
+            Detail::Trigger {
+                definition: was,
+                function_sha256: ran,
+                ..
+            },
+            Detail::Trigger {
+                definition,
+                function_sha256: runs,
+                ..
+            },
+        ) if was == definition && ran != runs => emit(
+            "MG504",
+            format!("trigger changed through its function, which has a new body: {definition}"),
+        ),
         (_, Detail::Trigger { definition, .. }) => {
             emit("MG504", format!("trigger changed to: {definition}"))
         }
@@ -1271,11 +1286,23 @@ mod tests {
         })
     }
 
+    fn trigger_running(definition: &str, function_sha256: &str) -> Detail {
+        let mut t = trigger(definition);
+        if let Detail::Trigger {
+            function_sha256: f, ..
+        } = &mut t
+        {
+            *f = function_sha256.into();
+        }
+        t
+    }
+
     fn trigger(definition: &str) -> Detail {
         Detail::Trigger {
             timing: "AFTER".into(),
             events: vec!["INSERT".into()],
             definition: definition.into(),
+            function_sha256: String::new(),
         }
     }
 
@@ -1699,6 +1726,13 @@ mod tests {
                 bad: with_extra(vec![on_t("t_audit", trigger("y"))]),
                 good: with_extra(vec![on_t("t_audit", trigger("x"))]),
             },
+            // The same definition, executing a function with a new body.
+            Case {
+                rule: "MG504",
+                base: with_extra(vec![on_t("t_audit", trigger_running("x", "f1"))]),
+                bad: with_extra(vec![on_t("t_audit", trigger_running("x", "f2"))]),
+                good: with_extra(vec![on_t("t_audit", trigger_running("x", "f1"))]),
+            },
             Case {
                 rule: "MG505",
                 base: with_extra(vec![routine("integer", "h1")]),
@@ -2103,6 +2137,7 @@ mod tests {
                     timing: "BEFORE".into(),
                     events: vec![event.into()],
                     definition: "guard()".into(),
+                    function_sha256: String::new(),
                 },
             )
         };

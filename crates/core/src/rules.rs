@@ -326,13 +326,13 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG504",
         name: "drop-or-change-trigger",
-        description: "A trigger was dropped or changed. The running app may rely on what it did.",
+        description: "A trigger was dropped or changed, on PostgreSQL through a new body for the function it executes too. The running app may rely on what it did.",
         axes: "B",
     },
     Rule {
         id: "MG505",
         name: "drop-or-change-routine",
-        description: "A routine was dropped or its arguments changed. The running app may still call the old signature. A routine dropped and created again with every old argument kept in place, the new ones defaulted and the same result type is a note: the old calls still resolve. One that keeps its arguments but changes its result type, loses a default the old calls rely on, or goes from SECURITY DEFINER to SECURITY INVOKER (it then runs with the caller's privileges), is an error. What the result holds is not compared, so a JSON result that changes shape passes, as do a new body and STRICT.",
+        description: "A routine was dropped or its arguments changed. The running app may still call the old signature. A routine dropped and created again with every old argument kept in place, the new ones defaulted and the same result type is a note: the old calls still resolve. One that keeps its arguments but changes its result type, loses a default the old calls rely on, or goes from SECURITY DEFINER to SECURITY INVOKER (it then runs with the caller's privileges), is an error. What the result holds is not compared, so a JSON result that changes shape passes, as do a new body and STRICT; a new body for a function a trigger executes is MG504.",
         axes: "B",
     },
     Rule {

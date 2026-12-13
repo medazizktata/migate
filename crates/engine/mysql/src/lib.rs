@@ -1258,6 +1258,7 @@ pub fn snapshot(server: &Server) -> Result<Snapshot, String> {
                     s(&r, "tbl"),
                     s(&r, "stmt")
                 ),
+                function_sha256: String::new(),
             },
         ));
     }

@@ -1904,7 +1904,8 @@ pub fn snapshot(bin: &Path, url: &str) -> Result<Snapshot, String> {
     for r in q(format!(
         "select n.nspname as ns, c.relname as tbl, tg.tgname as name, tg.tgtype as type, \
          pg_get_triggerdef(tg.oid, true) || case tg.tgenabled when 'D' then ' -- disabled' \
-         when 'R' then ' -- fires only on replicas' when 'A' then ' -- fires on replicas too' else '' end as def \
+         when 'R' then ' -- fires only on replicas' when 'A' then ' -- fires on replicas too' else '' end as def, \
+         pg_get_functiondef(tg.tgfoid) as function \
          from pg_trigger tg join pg_class c on c.oid = tg.tgrelid join pg_namespace n on n.oid = c.relnamespace \
          where not tg.tgisinternal and {TABLE} and {USER_SCHEMA}"
     ))? {
@@ -1917,6 +1918,10 @@ pub fn snapshot(bin: &Path, url: &str) -> Result<Snapshot, String> {
                 timing,
                 events,
                 definition: s(&r, "def").into(),
+                function_sha256: Sha256::digest(s(&r, "function").as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
             },
         ));
     }

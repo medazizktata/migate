@@ -484,6 +484,10 @@
                 "type": "string"
               }
             },
+            "function_sha256": {
+              "description": "A hash of the function the trigger executes, where that is an object of its own (PostgreSQL): a new body\nchanges what the trigger does while its definition stays the same.",
+              "type": "string"
+            },
             "kind": {
               "type": "string",
               "const": "trigger"

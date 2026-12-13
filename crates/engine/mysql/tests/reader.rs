@@ -250,6 +250,7 @@ fn every_kind_the_reader_claims_is_read() {
         timing,
         events,
         definition,
+        ..
     } = &find(&snap, Kind::Trigger, Some("users"), "lower_email").detail
     else {
         unreachable!()

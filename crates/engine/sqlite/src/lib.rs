@@ -422,6 +422,7 @@ fn read_namespace(conn: &Connection, ns: &str, objects: &mut Vec<Object>) -> Res
                         timing,
                         events,
                         definition: squash(text),
+                        function_sha256: String::new(),
                     },
                 });
             }
