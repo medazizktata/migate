@@ -2,9 +2,10 @@
 
 `migate rehearse` runs the migrations production has not run yet on a copy of production, in the release job. Unlike
 `migate check`, whose throwaway database holds only seeded and test rows, it meets production's real rows and sizes:
-a migration that would fail on them fails here (MG803), rows and values it would lose are counted (MG105, MG106), and
-it says how long the migrations took. The base version's tests do not run on the copy (they would write into
-production's rows); they stay in `migate check`.
+a migration that would fail on them fails here (MG803), rows and values it would lose are counted (MG105, MG106), a
+table it empties or a column it overwrites with one literal is read from its SQL (MG107), and it says how long the
+migrations took. The base version's tests do not run on the copy (they would write into production's rows); they
+stay in `migate check`.
 
 It is opt-in, PostgreSQL only, and needs the release job's access to make a copy. Pull-request CI should never hold
 that access.

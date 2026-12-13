@@ -1169,7 +1169,7 @@ pub fn rehearse(
             .settings
             .keys()
             .any(|k| k.eq_ignore_ascii_case("timezone"));
-    let (findings, _) = migate_core::measured::judge(
+    let (mut findings, _) = migate_core::measured::judge(
         findings,
         &before,
         &after,
@@ -1183,6 +1183,15 @@ pub fn rehearse(
             json_without_equality: engines::features(cfg.engine).json_without_equality,
         },
     );
+    // As in a check: counting rows and values misses a literal written over every row, or a table production holds
+    // empty today.
+    findings.extend(migate_core::emptied::deleted_all(&pending, |t| {
+        host_table(t.rsplit('.').next().unwrap_or(t))
+    }));
+    findings.extend(migate_core::emptied::replaced_all(
+        &pending,
+        &before.snapshot,
+    ));
     if reset {
         db.put_back()?;
     }

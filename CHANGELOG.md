@@ -17,6 +17,10 @@
 - **A ledger entry a change adds must match the base branch's copy of that migration (MG003, exit 0 to 2).** A branch
   that edited a migration the base already held, which the base's ledger had not recorded yet, and recorded its own
   copy, passed: production runs the base's. An edit to such a migration without recording it still passes, as before.
+- **`migate rehearse` reads MG107 too (exit 0 to 2).** An `UPDATE` without `WHERE` that sets a column production has to
+  one literal passed a rehearsal: counting rows and values on the copy cannot see it. `migate check` flagged it. A
+  rehearsal now reads the migrations production has not run for that and for a `DELETE` without `WHERE` or a
+  `TRUNCATE`, as a check does.
 
 ## v0.3.0 (2026-12-13)
 

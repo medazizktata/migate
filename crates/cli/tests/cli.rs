@@ -6624,6 +6624,26 @@ fn rehearse_counts_production_rows_a_migration_deletes() {
 }
 
 #[test]
+fn rehearse_reads_the_text_rules_on_what_production_has_not_run() {
+    // Every email set to one literal: the counts do not move, and production loses each address. A DELETE without
+    // WHERE is MG107 too, whatever the copy's table holds.
+    for (sql, object) in [
+        ("update users set email = 'x';", "users.email"),
+        ("delete from users;", "every row deleted"),
+    ] {
+        let (r, _prod, url) = rehearsal_repo(sql, COPY);
+        let out = r.migate(&["rehearse"]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{sql}: {text}");
+        assert!(
+            text.contains("MG107") && text.contains(object) && text.contains("0002_change.sql"),
+            "{sql}: {text}"
+        );
+        assert_eq!(copies(&url), "0");
+    }
+}
+
+#[test]
 fn rehearse_fails_a_migration_production_rows_break_and_still_removes_the_copy() {
     let (r, _prod, url) = rehearsal_repo(
         "alter table users add constraint one_email unique (email);",
