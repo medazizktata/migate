@@ -31,6 +31,12 @@ pub struct Marker {
     pub reason: String,
 }
 
+/// A reason that is only a template's `<...>`, as migate and its docs print it: no one answered.
+pub fn placeholder(reason: &str) -> bool {
+    let r = reason.trim();
+    r.starts_with('<') && r.ends_with('>')
+}
+
 /// The markers in one migration file, and an MG901 finding for each malformed one.
 pub fn parse(path: &str, text: &str) -> (Vec<Marker>, Vec<Finding>) {
     let (mut markers, mut bad) = (Vec::new(), Vec::new());
@@ -49,6 +55,9 @@ pub fn parse(path: &str, text: &str) -> (Vec<Marker>, Vec<Finding>) {
         let words: Vec<&str> = spec.split_whitespace().collect();
         let problem = match (words.as_slice(), reason.is_empty()) {
             ([_, _], true) => Some("has no reason: write one after ` -- `".to_string()),
+            ([_, _], false) if placeholder(reason) => Some(format!(
+                "has only the placeholder `{reason}` as its reason: replace it with the reviewer's answer"
+            )),
             ([r, _], false) => {
                 match rule(r).or_else(|| crate::rules::RULES.iter().find(|x| x.name == *r)) {
                     None => Some(format!("names no known rule: `{r}`")),
@@ -193,6 +202,9 @@ mod tests {
             "-- migate: contract no-such-rule users.legacy -- why",
             "-- migate: contract drop-column -- why",
             "-- migate: contract MG810 base -- tests are flaky",
+            "-- migate: contract add-trigger users.t -- <why the old app never writes a row it refuses>",
+            "# migate: contract not-checked sandbox -- <reason>",
+            "/* migate: contract drop-column users.legacy -- <reason> */",
         ] {
             let (markers, bad) = parse("m.sql", line);
             assert!(

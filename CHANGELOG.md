@@ -7,6 +7,10 @@
   so `migrator = "drizzle"` found nothing and exited 3; it now says `files here match: drizzle-v1`, and `migate init`
   picks it. A late migration is not MG004 there: Drizzle 1.0 runs it. Tried with drizzle-kit 1.0.0-rc.6 on
   PostgreSQL 19 and SQLite.
+- **A contract marker whose reason is only the printed placeholder is MG901 (exit 0 to 2).** The trigger marker
+  migate prints (`-- <why the old app never writes a row it refuses>`) and the settings marker (`-- <reason>`), pasted
+  unedited, accepted the finding; so did a project's own `CONTRACT: <why>`. A reason that is only `<...>` now
+  accepts nothing.
 
 ## v0.3.0 (2026-12-13)
 

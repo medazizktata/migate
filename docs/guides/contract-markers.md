@@ -11,8 +11,8 @@ one rule and one object, with a reason:
 ALTER TABLE users DROP COLUMN legacy;
 ```
 
-The finding stays in the report as a note. A marker with no reason, one that matches nothing, or one that matches
-several objects (`users.legacy` when two schemas each drop one: write `public.users.legacy`) is an error (MG901), and
+The finding stays in the report as a note. A marker with no reason, or only a placeholder such as `<reason>` copied
+as it was printed, one that matches nothing, or one that matches several objects (`users.legacy` when two schemas each drop one: write `public.users.legacy`) is an error (MG901), and
 nothing accepts a failing old-version test.
 
 Under `--strict`, the same marker accepts a lock, a table rewrite or a dropped index you reviewed; the object is the
@@ -40,7 +40,8 @@ Triggers a migration adds or changes, disabling one included, are always errors 
 proves the running app never writes what a new trigger refuses. Not the rows the database already holds, either: a
 migration that fills a new column and then requires it passes every stored row and refuses every insert from the old
 app. When stored rows would already be refused, the error says how many. Each trigger error prints the marker that
-accepts it, ready to copy; the reason is the reviewer's answer to the one question that matters:
+accepts it, ready to copy; the reason is the reviewer's answer to the one question that matters, and the printed
+`<why ...>` left in place is MG901:
 
 ```sql
 -- migate: contract add-trigger users.need_tenant -- the old app has sent a tenant on every insert since v41
@@ -54,7 +55,7 @@ A project that already keeps its own record of deployed migrations, as `{name: s
 read and extend that record instead of keeping a second ledger. That format holds no code-only hash, so any edit to a
 recorded migration is MG001, a comment-only one included. A project that already marks its contract steps its own way
 can have migate take that marker too: a migration holding `// CONTRACT: <why>` accepts its findings at known lines, as
-one `migate: contract` marker per finding would. A failing old-version test, a failed run and the migration record are
+one `migate: contract` marker per finding would; a reason that is only `<...>` accepts nothing. A failing old-version test, a failed run and the migration record are
 never accepted.
 
 ```toml

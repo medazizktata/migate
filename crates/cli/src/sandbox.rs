@@ -1661,7 +1661,7 @@ fn project_markers(added: &[(String, String)], word: &str) -> Vec<(String, Strin
                     .find_map(|c| rest.strip_prefix(c))?
                     .trim_start();
                 let reason = rest.strip_prefix(word)?.strip_prefix(':')?.trim();
-                (!reason.is_empty()).then(|| {
+                (!reason.is_empty() && !contract::placeholder(reason)).then(|| {
                     (
                         path.clone(),
                         format!("{path}:{}", n + 1),

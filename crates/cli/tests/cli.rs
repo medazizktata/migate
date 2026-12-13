@@ -5945,6 +5945,18 @@ fn a_trigger_error_prints_the_marker_that_accepts_it() {
         marker,
         "migate: contract add-trigger users.no_zzz -- <why the old app never writes a row it refuses>"
     );
+    // Pasted unedited, its placeholder is no reason: the error stays and the marker is MG901.
+    let (code, out) = trigger_run(
+        &format!("{INIT}\n{TWO_USERS}"),
+        &format!("-- {marker}\n{trigger}"),
+    );
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.contains("error   MG503  main.users.no_zzz")
+            && out.contains("error   MG901")
+            && out.contains("placeholder"),
+        "{out}"
+    );
     // Pasted into the migration with a reason, it accepts the finding.
     let pasted = marker.replace(
         "<why the old app never writes a row it refuses>",
@@ -6308,6 +6320,15 @@ fn a_projects_own_contract_marker_accepts_its_file() {
     );
     let unmarked = sandbox_repo_with(&config, OLD_APP_WITHOUT_LEGACY, DROP_LEGACY);
     let (code, out, _) = sandbox_check(&unmarked, &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("error   MG201"), "{out}");
+    // The docs' `CONTRACT: <why>` copied as it is accepts nothing.
+    let placeholder = sandbox_repo_with(
+        &config,
+        OLD_APP_WITHOUT_LEGACY,
+        &format!("-- CONTRACT: <why>\n{DROP_LEGACY}"),
+    );
+    let (code, out, _) = sandbox_check(&placeholder, &[]);
     assert_eq!(code, 2, "{out}");
     assert!(out.contains("error   MG201"), "{out}");
 }
