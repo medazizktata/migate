@@ -6342,6 +6342,44 @@ fn a_projects_own_sha256_ledger_is_read_with_raw_bytes() {
 }
 
 #[test]
+fn ledger_record_runs_at_once_keep_every_entry() {
+    // Each run reads the ledger, adds its id and writes it back: unserialized, the last write drops the others.
+    let r = Repo::new();
+    r.write("migate.toml", "migrator = \"wrangler-d1\"\n");
+    let ids: Vec<String> = (1..=16).map(|i| format!("{i:04}_t{i}.sql")).collect();
+    for id in &ids {
+        r.write(&format!("migrations/{id}"), "select 1;");
+    }
+    r.commit("init");
+    let runs: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            Command::new(env!("CARGO_BIN_EXE_migate"))
+                .current_dir(&r.dir)
+                .args(["ledger", "record", id])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for run in runs {
+        let out = run.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let ledger: serde_json::Value = serde_json::from_str(&r.read("migate-ledger.json")).unwrap();
+    let lost: Vec<&String> = ids
+        .iter()
+        .filter(|id| ledger.get(id.as_str()).is_none())
+        .collect();
+    assert!(lost.is_empty(), "recorded, then lost: {lost:?}");
+}
+
+#[test]
 fn recording_into_a_sha256_ledger_keeps_its_format() {
     let source = "class CreateOrders < ActiveRecord::Migration[8.1]\r\nend\r\n";
     let r = Repo::new();

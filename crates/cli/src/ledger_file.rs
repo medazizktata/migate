@@ -119,6 +119,27 @@ pub fn write(path: &Path, ledger: &Ledger, format: Format) -> Result<(), String>
     replace(path, &text)
 }
 
+/// An exclusive hold on the ledger at `path`, kept from its read to its rewrite: two `ledger record` runs at once each
+/// write back the ledger they read, so one run's entry would be lost. The lock file is in the temp folder, named by
+/// the ledger's full path (a rename replaces the ledger's own inode, so it cannot hold a lock), and the project gets no
+/// file of it.
+pub fn lock(path: &Path) -> Result<fs::File, String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let full = fs::canonicalize(dir)
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .join(path.file_name().unwrap_or_default());
+    let hash = migate_core::hash::raw_sha256(full.as_os_str().as_encoded_bytes());
+    let at = std::env::temp_dir().join(format!("migate-ledger-{}.lock", &hash[..16]));
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&at)
+        .and_then(|f| f.lock().map(|()| f))
+        .map_err(|e| format!("{}: {e}", at.display()))?;
+    Ok(file)
+}
+
 /// Write `text` beside `path`, flush it to disk, then rename it over `path`: a crash or a full disk mid-write leaves
 /// the old ledger whole rather than a truncated one.
 fn replace(path: &Path, text: &str) -> Result<(), String> {

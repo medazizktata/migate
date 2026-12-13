@@ -21,6 +21,10 @@
   one literal passed a rehearsal: counting rows and values on the copy cannot see it. `migate check` flagged it. A
   rehearsal now reads the migrations production has not run for that and for a `DELETE` without `WHERE` or a
   `TRUNCATE`, as a check does.
+- **`migate ledger record` runs at once keep every entry.** Each run read the ledger, added its migration and wrote
+  the file back through one shared temporary name: one run failed, or several printed `recorded` and exited 0 while
+  only the last one's entry was kept, so a migration production ran was no longer frozen. A run now holds a lock
+  from its read to its write.
 
 ## v0.3.0 (2026-12-13)
 

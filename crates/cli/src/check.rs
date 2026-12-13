@@ -925,6 +925,7 @@ fn live_version(s: &Settings, base_ledger: &Ledger) -> Result<(String, Option<Fi
 fn run_record(args: &RecordArgs, s: &Settings) -> Result<Outcome, String> {
     let project = project::read(&s.root, &s.migrator)?;
     let path = s.root.join(&s.ledger);
+    let _held = ledger_file::lock(&path)?;
     let mut ledger = ledger_file::read(&path, s.ledger_format)?;
     if args.all {
         found_any(&project, s)?;
