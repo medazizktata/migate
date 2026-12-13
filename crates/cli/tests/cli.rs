@@ -581,6 +581,36 @@ fn recording_is_append_only() {
 }
 
 #[test]
+fn an_entry_this_change_adds_must_match_the_base_copy() {
+    // main ran 0002 without recording it; a branch edits 0002 and records its own copy: production runs main's.
+    let setup = || {
+        let r = Repo::new();
+        r.write("migrations/0001_a.sql", "CREATE TABLE a (id integer);\n");
+        r.write("migrations/0002_b.sql", "ALTER TABLE a ADD b integer;\n");
+        assert!(r.record("wrangler-d1", &["0001_a.sql"]).status.success());
+        r.commit("base");
+        r.git(&["checkout", "-q", "-b", "pr"]);
+        r
+    };
+    let r = setup();
+    r.write("migrations/0002_b.sql", "ALTER TABLE a ADD b text;\n");
+    assert!(r.record("wrangler-d1", &["0002_b.sql"]).status.success());
+    r.commit("edit and record");
+    let (code, out, _) = r.check("wrangler-d1");
+    assert_eq!(code, 2, "{out}");
+    assert!(
+        out.contains("error   MG003  0002_b.sql") && out.contains("main holds"),
+        "{out}"
+    );
+    // Recording the copy main holds is what the ledger is for.
+    let r = setup();
+    assert!(r.record("wrangler-d1", &["0002_b.sql"]).status.success());
+    r.commit("record");
+    let (code, out, _) = r.check("wrangler-d1");
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
 fn a_usage_error_is_exit_3_not_2() {
     // Exit 2 means "migration errors found"; a typo in the command must not look like one.
     let r = Repo::new();

@@ -14,6 +14,9 @@
 - **A PostgreSQL trigger changed through its function is MG504 (exit 0 to 2).** `CREATE OR REPLACE FUNCTION` with a new
   body changes what every trigger executing it does, while the trigger's own definition stays the same, so it passed.
   A function called from inside that function is not followed.
+- **A ledger entry a change adds must match the base branch's copy of that migration (MG003, exit 0 to 2).** A branch
+  that edited a migration the base already held, which the base's ledger had not recorded yet, and recorded its own
+  copy, passed: production runs the base's. An edit to such a migration without recording it still passes, as before.
 
 ## v0.3.0 (2026-12-13)
 

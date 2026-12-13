@@ -307,6 +307,42 @@ fn run_check(s: &Settings) -> Result<Checked, String> {
         }
     }
 
+    // An entry this change adds for a migration the base branch already holds must be that copy: production runs the
+    // base's, so an edited copy recorded here would freeze a version that never ran.
+    for (id, entry) in head
+        .iter()
+        .filter(|(id, _)| !at_fork.contains_key(*id) && !base.contains_key(*id))
+    {
+        let Some(file) = project.files.iter().find(|f| &f.id == id) else {
+            continue;
+        };
+        let AtBase::Found(text) = file_at_base(&s.root, &s.base, &file.path)? else {
+            continue;
+        };
+        let held = ledger::MigrationFile {
+            id: id.clone(),
+            path: file.path.clone(),
+            bytes: text.into_bytes(),
+        };
+        let held = if entry.code_sha256.is_empty() {
+            held.raw_entry()
+        } else {
+            held.entry()
+        };
+        if held.sha256 != entry.sha256 {
+            findings.push(Finding::new(
+                "MG003",
+                Severity::Error,
+                id,
+                format!(
+                    "recorded with this change's copy, but {} holds another version, which production runs: record \
+                     that one, and make the change a new migration",
+                    s.base
+                ),
+            ));
+        }
+    }
+
     // What production ran, as versions the order models compare (the ledger stores ids).
     let version_of: BTreeMap<&str, &str> = project
         .migrations

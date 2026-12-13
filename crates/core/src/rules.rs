@@ -44,7 +44,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MG003",
         name: "ledger-rewritten",
-        description: "A ledger entry was rewritten or removed compared with the base branch. The ledger is append-only.",
+        description: "A ledger entry was rewritten or removed compared with the base branch, or added with another copy of a migration than the base branch holds. The ledger is append-only.",
         axes: "",
     },
     Rule {
