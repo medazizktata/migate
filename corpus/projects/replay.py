@@ -138,7 +138,7 @@ def fixture(p, out, cache, pair, old, new, plant):
     for name, sha in new:
         write(name, sha)
     if plant:
-        (m / "999999_plant.up.sql").write_text(plant + "\n")
+        (m / "9999999999999_plant.up.sql").write_text(plant + "\n")
     git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", "change")
     return d
 

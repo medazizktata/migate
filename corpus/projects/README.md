@@ -2,8 +2,9 @@
 
 The situations in `../situations.json` are other tools' test cases: they show whether migate catches each kind of
 hazard. This folder asks the other question, how often migate alarms on real changes that shipped fine. Each project
-here publishes its migrations. Mattermost and Synapse also promise in writing that consecutive releases are compatible,
-so every error or warning migate raises on one of their releases is a false-positive candidate until the change is read.
+here publishes its migrations. Mattermost, Synapse and Temporal also promise in writing that consecutive releases are
+compatible, so every error or warning migate raises on one of their releases is a false-positive candidate until the
+change is read.
 
 One folder per project:
 
@@ -121,6 +122,35 @@ stays quiet, and `/usr/bin/true` as the binary is reported as giving no output. 
 rank within one release; a file Synapse later added before others in its version shifted their numbers, and migate
 reported the renamed files as failed migrations (9 MG803). Numbers now come from every release at once, and `run`
 counts any file a fixture renames, so the same mistake shows.
+
+## Temporal
+
+The workflow engine's server, Go, PostgreSQL among its stores; v1.20.0 to v1.32.0. Temporal upgrades in place and
+rolling, "update the database schemas, then roll out the new server binary", so the older release runs on the newer
+schema until the rollout ends, and every consecutive pair is declared compatible. No migate fix was tuned on it. The
+replay applies the persistence schema and the visibility schema (Temporal keeps them in two databases; no name is in
+both) folder by folder, each in its manifest's order, as `temporal-sql-tool update-schema` does. That tool never
+reads a folder twice, so the replay keeps what an upgraded database holds: v1.32.0 folded visibility v1.10 to v1.13
+into one new file that only a new database runs, and the replay keeps the four applied files instead. Files are
+numbered by the release that first shipped them, so a release only appends, as on a server; numbered by schema, every
+persistence file a release added sorted before applied visibility files, and the first run raised 8 MG004 for that.
+
+On 12 pairs, 2 changed no migration, 2 were quiet and 8 raised 39 alarms (5 errors, 34 warnings):
+
+| Class | Alarms | Detail |
+|---|---|---|
+| true | 0 | |
+| fp-schema | 0 | |
+| fp-code | 8 | v1.25 dropped the Nexus tables v1.24 reads, only behind Nexus, which v1.24 shipped off: a v1.24 server run with Nexus on breaks; two columns re-added NOT NULL with a default that v1.24 never names, and one that v1.27 always writes from a Go string (MG204 and MG209 each) |
+| ask | 0 | |
+| cost | 31 | 24 STORED generated columns added to `executions_visibility`, each a table rewrite under an exclusive lock (MG208); 7 plain `CREATE INDEX` on it (MG414) |
+
+All 39 rest on the code or SQL (V). Temporal also edited files of versions it had already shipped, in four
+pairs (`pairs.tsv`, `edited`): an upgraded database never runs the new text. The replay has no ledger, so migate
+says that edits are not checked (an MG801 note) rather than raising MG001. Three columns, dropped and re-added in v1.25 and
+v1.28, lose what each row held; the replay has no rows, so MG106 could not count it. Calibrated with `--plant` on the last
+pair: a planted `DROP COLUMN` of `executions_visibility.workflow_type_name` raises MG201, a planted `ADD COLUMN IF NOT
+EXISTS` of it stays quiet, and `/usr/bin/true` as the binary is reported as giving no output.
 
 ## Documenso and LobeChat
 
